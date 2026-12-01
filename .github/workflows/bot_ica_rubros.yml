@@ -10,4 +10,5 @@ jobs:
     if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
-      - run: echo "EC021_ICA_RUBROS_LEGACY_DISABLED: no overwrite ni credenciales compartidas"
+      - run: |
+          echo "EC021_ICA_RUBROS_LEGACY_DISABLED: no overwrite ni credenciales compartidas"
