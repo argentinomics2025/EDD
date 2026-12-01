@@ -1,4 +1,4 @@
-# EC-021: antiguo importador rubros con URL manual y SUPABASE_KEY compartida.
+# EC-021: antiguo importador rubros con URL manual y credencial de base compartida.
 # Sin ejecuciones de escritura hasta definir fuente/edición/rol dedicado.
 name: EC-021 ICA rubros — robot heredado deshabilitado
 on:
