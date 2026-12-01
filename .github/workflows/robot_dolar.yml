@@ -8,5 +8,6 @@ jobs:
     if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Robot anterior retirado: usar ec021_dollar_safe_writer.yml"
+      - run: |
+          echo "Robot anterior retirado: usar ec021_dollar_safe_writer.yml"
 # Workflow de compatibilidad: sin cron, sin credenciales y sin escrituras.
