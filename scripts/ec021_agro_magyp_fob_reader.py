@@ -135,8 +135,16 @@ def fetch_latest(*, now: dt.date | None = None) -> dict:
         if candidate.weekday() >= 5:
             continue
         payload = fetch_official(candidate)
-        if isinstance(payload, dict) and isinstance(payload.get("posts"), list) and not payload["posts"]:
-            continue
+        # MAGyP may return a not-yet-published date without a posts list.
+        # Never treat this as a valid price, and never fabricate a release:
+        # try an earlier BUSINESS day, then enforce the six-day freshness gate.
+        posts = payload.get("posts") if isinstance(payload, dict) else None
+        if posts is None or posts == []:
+            if lag <= 2:
+                continue
+            raise AgroFOBError("Official FOB release missing for multiple recent business days")
+        if not isinstance(posts, list):
+            raise AgroFOBError("Unexpected official FOB posts schema")
         report = parse_official(payload, expected_date=candidate)
         if lag > 6:
             raise AgroFOBError("Source older than 6 calendar days")
