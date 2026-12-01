@@ -5,6 +5,8 @@ on:
     paths:
       - scripts/ec021_agro_fob_writer.py
       - tests/test_ec021_agro_fob_writer.py
+      - scripts/ec021_agro_magyp_fob_reader.py
+      - tests/test_ec021_agro_magyp_fob.py
       - .github/workflows/ec021_agro_fob_daily.yml
   schedule:
     - cron: '17 22 * * 1-5'

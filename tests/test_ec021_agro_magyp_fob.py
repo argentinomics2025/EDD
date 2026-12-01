@@ -2,7 +2,8 @@
 import copy
 import datetime as dt
 import unittest
-from scripts.ec021_agro_magyp_fob_reader import parse_official, AgroFOBError, CODES
+from unittest.mock import patch
+from scripts.ec021_agro_magyp_fob_reader import parse_official, fetch_latest, AgroFOBError, CODES
 
 DAY = dt.date(2026,11,27)
 def rec(code,price,start=(2026,11),end=(2026,12),circular="2109"):
@@ -60,6 +61,27 @@ class TestMAGYP(unittest.TestCase):
     def test_reject_invalid_date_of_window(self):
         x=copy.deepcopy(GOOD);x["posts"][0]["mesDesde"]=13
         self.assert_bad(x)
+    def test_missing_recent_daily_release_falls_back_to_verified_friday(self):
+        def fixture(day):
+            if day == dt.date(2026, 11, 27):
+                return copy.deepcopy(GOOD)
+            return {"posts": None}
+        with patch("scripts.ec021_agro_magyp_fob_reader.fetch_official", side_effect=fixture) as mocked:
+            result = fetch_latest(now=dt.date(2026, 12, 1))
+        self.assertEqual(result["fecha"],"2026-11-27")
+        self.assertFalse(result["applied"])
+        self.assertEqual(mocked.call_count,3)
+
+    def test_schema_drift_is_rejected_without_laundering_old_prices(self):
+        with patch("scripts.ec021_agro_magyp_fob_reader.fetch_official",return_value={"posts":"not-array"}):
+            with self.assertRaises(AgroFOBError):
+                fetch_latest(now=dt.date(2026, 12, 1))
+
+    def test_multiple_empty_weekdays_are_rejected(self):
+        with patch("scripts.ec021_agro_magyp_fob_reader.fetch_official",return_value={"posts":None}):
+            with self.assertRaises(AgroFOBError):
+                fetch_latest(now=dt.date(2026, 12, 1))
+
     def test_ignore_other_futures_and_seed_products(self):
         x=copy.deepcopy(GOOD);x["posts"].append(rec("ZS=F",490))
         r=parse_official(x,expected_date=DAY)
