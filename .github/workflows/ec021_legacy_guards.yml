@@ -36,8 +36,8 @@ jobs:
               assert 'git push' not in text.split('jobs:',1)[-1]
           assert 'schedule:' not in data['robot_dolar.yml']
           assert 'schedule:' not in data['bot_ica_rubros.yml']
-          assert 'if: ${{ false }}' in data['robot_dolar.yml']
-          assert 'if: ${{ false }}' in data['bot_ica_rubros.yml']
+          assert ('if: ' + chr(36) + '{{ false }}') in data['robot_dolar.yml']
+          assert ('if: ' + chr(36) + '{{ false }}') in data['bot_ica_rubros.yml']
           assert 'run: |' in data['robot_dolar.yml']
           assert '--allow-empty' not in data['keepalive.yml']
           print('EC021_LEGACY_SAFETY_PASS')
