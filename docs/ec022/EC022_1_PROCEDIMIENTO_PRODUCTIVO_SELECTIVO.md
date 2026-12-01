@@ -21,7 +21,7 @@ La propuesta conservadora contiene 12 series, 27.064 revisiones semánticas y 27
 | `indec_salarios_total_base_2016` | Mensual, índice base 2016 | 120 |
 | `ripte_variacion_mensual_publicada` | Mensual, variación porcentual publicada | 385 |
 
-Conservar las bases separadas y las tasas UVA y agregada con su respectivo alcance. No aprobar ni exponer los siguientes pendientes, propuestos como registros diferenciados para un eventual cierre con observaciones, **sujeto a aprobación del usuario**:
+Conservar las bases separadas y las tasas UVA y agregada con su respectivo alcance. El usuario aprobó registrar los siguientes pendientes diferenciados en el Plan Maestro; un eventual cierre con observaciones sigue sujeto a completar la ejecución y aprobación final. No aprobar ni exponer estas series:
 
 1. `bcra_hipotecarios_uva_monto_miles_ars`: aclarar escala, cobertura y comparabilidad con 4291.
 2. `bcra_monto_otorgado_hipotecario`: aclarar alcance y discrepancia con la serie UVA.
@@ -29,7 +29,7 @@ Conservar las bases separadas y las tasas UVA y agregada con su respectivo alcan
 4. `bcra_saldo_hipotecario_vivienda`: validar moneda histórica y cobertura con huecos.
 5. `ripte_nominal`: conciliar la discrepancia CSV/PDF de noviembre de 2017, preservando las revisiones.
 
-Conservar sus fuentes y revisiones existentes en el laboratorio, sin rellenar faltantes. El cierre con observaciones no está concedido ni se ha solicitado modificar el Plan Maestro.
+Conservar sus fuentes y revisiones existentes en el laboratorio, sin rellenar faltantes. Los cinco pendientes están registrados en el Plan Maestro; el cierre con observaciones aún no está concedido.
 
 ## Capacidad y límites compartidos
 
@@ -48,7 +48,21 @@ La prueba directamente afectada en PostgreSQL aislado, con rol LOGIN exclusivo y
 
 Para una única ejecución del escritor, después de las migraciones, catálogo y rol previamente aprobados, el operador debe aportar la selección exacta y su archivo de fuentes/manifiestos, una captura reciente en JSON con `project_ref`, `measured_at`, `dashboard_db_bytes`, `db_baseline_bytes` medido al mismo tiempo, `db_quota_bytes`, `shared_growth_90d_bytes`, `egress_bytes`, `egress_quota_bytes`, `egress_growth_to_cycle_end_bytes`, `batch_estimate_bytes`, `github_actions_billing_limit_usd=0`, `github_billing_block=true` e `incremental_cost_usd=0`. Todas las cantidades de capacidad son bytes decimales. El archivo debe mantenerse actualizado durante toda la ejecución; si faltan datos, son antiguos o los límites se alcanzan, el proceso se detiene.
 
-La atestación JSON de respaldo debe indicar `project_ref`, `backup_scope=full_database`, `backup_sha256`, `verified_at`, `restored_independently=true`, `verified_schema_roles_and_data=true`, la ruta `restore_report` y su `restore_report_sha256`. El dump se comprueba con `pg_restore --list`. La credencial de la identidad exclusiva se entrega mediante un mecanismo seguro a `EC022_DATABASE_URL`, sin imprimirla; únicamente tras la autorización final se habilita `EC022_PRODUCTIVO_HABILITADO=1` y se ejecuta `python -m scripts.ec022_ingesta_selectiva` con `--selection`, `--archive`, `--provenance`, `--capacity`, `--backup`, `--backup-attestation` y `--apply`. El endpoint admitido es `db.fvyzacodrrmlxgzhneyt.supabase.co`, base `postgres` y `sslmode=verify-full`. La disponibilidad de esa conexión debe comprobarse sin bajar TLS. No se proporciona una instrucción de producción lista para copiar mientras falten esos elementos.
+La atestación JSON de respaldo debe indicar `project_ref`, `backup_scope=full_database`, `backup_sha256`, `verified_at`, `restored_independently=true`, `verified_schema_roles_and_data=true`, la ruta `restore_report` y su `restore_report_sha256`. El dump se comprueba con `pg_restore --list`. El ZIP del laboratorio no cumple este requisito. Se intentó comprobar acceso PostgreSQL productivo de solo lectura sin contraseña en línea de comandos y el DNS del host directo falló; Supabase CLI tampoco dispone de token en este entorno. No se ha obtenido ni restaurado un respaldo productivo y no debe fabricarse la atestación.
+
+La operación preparada `scripts/ec022_ejecucion_integral.py` encadena, en una sola llamada posterior a la autorización, validación de selección y respaldo, comprobación de identidades exclusivas, ingesta, cotejo, aprobación con una identidad separada y lectura REST para las 12 series y las cinco excluidas. `EC022_DATABASE_URL` y `EC022_VALIDATOR_DSN` se entregan por mecanismo privado, `EC022_REST_URL` identifica el proyecto y `EC022_PUBLIC_KEY` debe ser una clave publicable o `anon`; nunca `service_role`. Sin `EC022_PRODUCTIVO_HABILITADO=1` y `--apply` no escribe. El endpoint PostgreSQL permitido es `db.fvyzacodrrmlxgzhneyt.supabase.co`, base `postgres` y `sslmode=verify-full`; su disponibilidad aún no está demostrada.
+
+La operación requiere `--selection`, `--archive`, `--provenance`, `--capacity`, `--backup`, `--backup-attestation` y un `--run-id` estable de 32 caracteres hexadecimales. El rol de ingesta y el rol de validación deben ser identidades LOGIN distintas con SET temporal a sus respectivos roles NOLOGIN, sin escritura directa o membresías ajenas. El catálogo, las migraciones y ambas identidades deben existir antes de la llamada; el programa no las crea ni realiza el respaldo. Por tanto, no es todavía una ejecución integral autónoma desde el estado actual de producción. Se ensayaron el rol validador y 27.064 aprobaciones en PostgreSQL aislado (segunda pasada sin cambios), REST simulado y rollback de eventos pertenecientes únicamente al mismo `run-id`; no se probó en Supabase productivo. En fallo, los eventos propios pueden revocarse mediante `scripts/ec022_publicacion_selectiva.py --rollback --run-id <el-mismo-id>`, sin borrar revisiones ni revertir aprobaciones ajenas. Revocación también requiere métricas y margen físico: puede detenerse si el cupo está agotado.
+
+### Comando congelado, no autorizado para ejecución
+
+Tras completar los requisitos y recibir autorización final, el operador podrá usar desde el checkout EDD el identificador estable `85da857df1db417c83f1f0f0348f7aa0` y las rutas concretas siguientes. Los tres archivos de `../ec022_produccion` todavía **no existen**; deben provenir del respaldo y mediciones productivas reales, no de valores simulados. La variable de habilitación y ambas credenciales se suministran de forma privada solo tras autorización y se retiran al finalizar. El comando no aplica migraciones ni aprovisiona catálogo o roles: esas operaciones requieren la misma autorización y controles previos.
+
+```powershell
+python -m scripts.ec022_ejecucion_integral --selection ../../outputs/EC022_1_seleccion_propuesta.json --archive ../ec022_archive_cas --provenance ../ec022_manifiestos_compactos_estables --capacity ../ec022_produccion/capacidad.json --backup ../ec022_produccion/backup.dump --backup-attestation ../ec022_produccion/restauracion.json --run-id 85da857df1db417c83f1f0f0348f7aa0 --apply
+```
+
+Si falta un requisito, no iniciar el comando. La operación es reanudable con el mismo identificador: cada lote confirmado se conserva y la repetición es idempotente. Si falla durante publicación o REST intenta revocar solo sus propias aprobaciones vigentes. Los registros económicos ya confirmados permanecen pendientes, no se eliminan. Una revocación automática incompleta requiere intervención del responsable. El monitoreo y los informes deben tratarse como evidencia, no como garantía de espacio frente a otros escritores concurrentes.
 
 ## Secuencia de ejecución propuesta, posterior a los bloqueos y a la autorización final
 

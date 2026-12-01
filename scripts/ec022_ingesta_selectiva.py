@@ -34,7 +34,7 @@ def recent(value,now,minutes):
     if t.tzinfo is None or t>now or now-t>timedelta(minutes=minutes):raise ValueError('Measurement missing, future or stale')
 
 
-def guard(metrics,live_db_bytes,now=None):
+def guard(metrics,live_db_bytes,now=None,rollback=False):
     now=now or datetime.now(timezone.utc)
     if metrics.get('project_ref')!=PROJECT:raise ValueError('Capacity project mismatch')
     recent(metrics['measured_at'],now,15)
@@ -44,14 +44,19 @@ def guard(metrics,live_db_bytes,now=None):
     if metrics['db_quota_bytes']!=500_000_000 or metrics['egress_quota_bytes']!=5_000_000_000:raise ValueError('Unexpected quota; revalidate')
     db=metrics['dashboard_db_bytes']+max(0,live_db_bytes-metrics['db_baseline_bytes']);batch=max(2_000_000,metrics['batch_estimate_bytes']);egress=metrics['egress_bytes']
     projected=db+metrics['shared_growth_90d_bytes']; projected_egress=egress+metrics['egress_growth_to_cycle_end_bytes']
-    if db>=425_000_000 or projected+batch+50_000_000>500_000_000 or egress>=4_500_000_000 or projected_egress>=4_500_000_000:raise ValueError('Capacity stop threshold reached')
+    if rollback:
+        if db+batch>500_000_000 or egress>=5_000_000_000:raise ValueError('Capacity insufficient for safe rollback')
+    elif db>=425_000_000 or projected+batch+50_000_000>500_000_000 or egress>=4_500_000_000 or projected_egress>=4_500_000_000:raise ValueError('Capacity stop threshold reached')
     return {'db_conservative_bytes':db,'db_projected_90d_bytes':projected,'egress_bytes':egress,'egress_projected_bytes':projected_egress,'warning':db>=400_000_000 or projected>=425_000_000 or egress>=4_000_000_000 or projected_egress>=4_000_000_000}
 
 
-def backup_gate(backup,attestation,now=None):
+def backup_gate(backup,attestation,now=None,rollback=False):
     now=now or datetime.now(timezone.utc);a=json.loads(Path(attestation).read_text(encoding='utf8'))
     if a.get('project_ref')!=PROJECT or a.get('backup_scope')!='full_database' or a.get('restored_independently') is not True or a.get('verified_schema_roles_and_data') is not True:raise ValueError('Independent full production backup recovery not attested')
-    recent(a['verified_at'],now,24*60)
+    if rollback:
+        t=datetime.fromisoformat(a['verified_at'].replace('Z','+00:00'))
+        if t.tzinfo is None or t>now:raise ValueError('Recovery verification time is invalid')
+    else:recent(a['verified_at'],now,24*60)
     if digest_file(backup)!=a.get('backup_sha256'):raise ValueError('Backup hash mismatch')
     if digest_file(a['restore_report'])!=a.get('restore_report_sha256'):raise ValueError('Recovery report hash mismatch')
     binary=shutil.which('pg_restore') or ('C:/Program Files/PostgreSQL/17/bin/pg_restore.exe' if os.name=='nt' else 'pg_restore')

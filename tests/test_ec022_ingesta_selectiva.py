@@ -23,6 +23,12 @@ class SelectiveGuardTests(unittest.TestCase):
     def test_exact_allowed_scope(self):
         self.assertEqual((len(COUNTS),sum(COUNTS.values())),(12,27064))
         for name in ('ripte_nominal','bcra_monto_otorgado_hipotecario','bcra_hipotecarios_uva_monto_miles_ars','bcra_saldo_hipotecario_total','bcra_saldo_hipotecario_vivienda'):self.assertNotIn(name,COUNTS)
+    def test_rollback_allows_safety_actions_after_ordinary_stop(self):
+        m=self.metrics|{'dashboard_db_bytes':425_000_000,'db_baseline_bytes':349_000_000}
+        with self.assertRaises(ValueError):guard(m,349_000_000,self.now)
+        self.assertTrue(guard(m,349_000_000,self.now,rollback=True)['warning'])
+        m['dashboard_db_bytes']=499_000_000
+        with self.assertRaises(ValueError):guard(m,349_000_000,self.now,rollback=True)
     def test_backup_requires_matching_full_recovery_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             p=Path(folder);backup=p/'backup.dump';backup.write_bytes(b'archive');report=p/'report.json';report.write_bytes(b'restored')
