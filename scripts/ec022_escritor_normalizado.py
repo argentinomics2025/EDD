@@ -12,6 +12,7 @@ from scripts.ec022_archivo_cas import verify
 from scripts.ec022_cargar_laboratorio import api_batches
 from scripts.ec022_catalogo import load_catalog,validate_series
 from scripts.ec022_normalizar_candidatos import observation_key
+from scripts.ec022_manifiestos_compactos import build,verify_batch
 from scripts.ec022_prepare_archivos import manifest as derive_file
 from scripts.ec022_writer_draft import prepare
 
@@ -38,7 +39,7 @@ def sources(archive,manifest):
     return files
 
 
-def ingest(conn,catalog,batches,files,manifest):
+def ingest(conn,catalog,batches,files,manifest,manifests):
     cols=('serie','fuente','frecuencia','unidad','moneda','base','definicion','tipo','ambito')
     with conn.transaction():
         with conn.cursor() as cur:
@@ -51,7 +52,8 @@ def ingest(conn,catalog,batches,files,manifest):
                 cur.execute('select serie,fuente,frecuencia,unidad,moneda,base,definicion,tipo,ambito from public.ec022_series where serie=%s',(entry['serie'],))
                 if cur.fetchone()!=values:raise ValueError('Conflicting series metadata')
     stats={'inserted':0,'no_change':0}
-    for batch in batches:
+    for batch,(provenance,path) in zip(batches,manifests,strict=True):
+        verify_batch(path,batch,manifest,files[batch[0][2]])
         for start in range(0,len(batch),100):
             with conn.transaction():
                 with conn.cursor() as cur:
@@ -60,7 +62,7 @@ def ingest(conn,catalog,batches,files,manifest):
                     for serie,period,raw_sha,value,url,retrieved,published in batch[start:start+100]:
                         if raw_sha not in files:raise ValueError('Missing archived bytes')
                         sem=observation_key(serie,period,value,published)
-                        cur.execute('select public.ec022_ingestar_revision(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(serie,period,sem,value,published,raw_sha,url,retrieved,manifest,files[raw_sha]))
+                        cur.execute('select public.ec022_ingestar_compacto(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(serie,period,sem,value,published,raw_sha,url,retrieved,manifest,files[raw_sha],provenance))
                         result=cur.fetchone()[0]
                         if result not in stats:raise ValueError('Unexpected result')
                         stats[result]+=1
@@ -71,8 +73,16 @@ def ingest(conn,catalog,batches,files,manifest):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('archive',type=Path);p.add_argument('manifest');p.add_argument('file_old',type=Path);p.add_argument('file_new',type=Path);p.add_argument('api_old',type=Path);p.add_argument('api_new',type=Path);p.add_argument('--apply',action='store_true')
+    p.add_argument('archive',type=Path);p.add_argument('manifest');p.add_argument('file_old',type=Path);p.add_argument('file_new',type=Path);p.add_argument('api_old',type=Path);p.add_argument('api_new',type=Path);p.add_argument('--provenance',type=Path,required=True);p.add_argument('--apply',action='store_true')
     args=p.parse_args();files=sources(args.archive,args.manifest);catalog,batches=collect([args.file_old,args.file_new],[args.api_old,args.api_new])
-    if not args.apply:print(json.dumps({'source_observations':sum(map(len,batches)),'archived_objects':len(files),'writes':False}));return
-    raise SystemExit('Load disabled: per-observation download links exceed the EC-022 capacity envelope; redesign required')
+    manifests=build(args.provenance,batches,files,args.manifest)
+    for batch,(sha,path) in zip(batches,manifests,strict=True):verify_batch(path,batch,args.manifest,files[batch[0][2]])
+    if not args.apply:print(json.dumps({'source_observations':sum(map(len,batches)),'archived_objects':len(files),'manifests':len(manifests),'writes':False}));return
+    if os.environ.get('EC022_COMPACTO_CONTROLES_APROBADOS')!='1':raise SystemExit('Local Supabase security and recovery controls have not been verified')
+    dsn=os.environ.get('EC022_TEST_DSN','');parts=conninfo_to_dict(dsn)
+    if os.environ.get('EC022_LAB_PROJECT')!='ec022lab08f2e7bbd3db' or parts.get('host') not in ('localhost','127.0.0.1','::1') or not parts.get('port') or parts.get('dbname')!='postgres' or parts.get('user')!='postgres':raise SystemExit('Unexpected laboratory identity')
+    try:
+        with psycopg.connect(dsn,autocommit=True) as conn:result=ingest(conn,catalog,batches,files,args.manifest,manifests)
+    except Exception as exc:raise SystemExit('Import failed; current batch rolled back, earlier batches may be committed: '+type(exc).__name__) from None
+    print(json.dumps(result))
 if __name__=='__main__':main()
