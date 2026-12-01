@@ -47,5 +47,5 @@ jobs:
           import subprocess,sys
           p=subprocess.run([sys.executable,'scripts/bot_ica_rubros.py'],capture_output=True,text=True)
           assert p.returncode != 0 and 'EC021_ICA_RUBROS_LEGACY_DISABLED' in p.stderr
-                    print('EC021_LEGACY_SAFETY_PASS')
+          print('EC021_LEGACY_SAFETY_PASS')
           PY
