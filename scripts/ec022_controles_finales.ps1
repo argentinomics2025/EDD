@@ -33,6 +33,11 @@ try{
  & $dump -h $source.Host -p $source.Port -U postgres -d postgres --format=custom --data-only @tableArgs --file $backup;Check 'No se pudo respaldar datos locales'
  & $restore --list $backup|Out-Null;Check 'Respaldo no legible'
  $hash=(Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash;Write-Host "Respaldo local: $backup SHA256=$hash"
+ $package=Join-Path $backupDir ('paquete_ec022_'+[guid]::NewGuid().ToString('N')+'.zip')
+ $migrationPaths=@();foreach($name in $expected){$migrationPaths+=(Join-Path $repo ('docs/ec022/migraciones_lab/'+$name))}
+ Push-Location $repo
+ try{& python -m scripts.ec022_paquete_respaldo (Join-Path $work 'ec022_archive_cas') a7c2f7cb6e984f1738f04dd42d1c488b851b82d104a611e73eea987eff5d245f (Join-Path $work 'ec022_manifiestos_compactos_estables') $backup $package @migrationPaths;Check 'Fallo empaquetado y verificacion de respaldo'}finally{Pop-Location}
+ Write-Host 'El paquete local no constituye respaldo independiente.'
  $sequences=(& $psql @srcArgs -t -A -c "select (select last_value||','||is_called from public.ec022_aprobaciones_evento_seq)||';'||(select last_value||','||is_called from ec022_privado.descargas_v2_id_seq)||';'||(select last_value||','||is_called from ec022_privado.aprobaciones_v2_evento_seq)"|Out-String).Trim();Check 'No se pudo leer secuencias'
  if($sequences -notmatch '^\d+,(true|false);\d+,(true|false);\d+,(true|false)$'){throw 'Secuencias inesperadas'}
  $checks="select json_build_array((select md5(coalesce(string_agg(md5(row_to_json(t)::text),'' order by serie),'')) from public.ec022_series t),(select md5(coalesce(string_agg(md5(row_to_json(t)::text),'' order by serie,periodo,fuente_sha256),'')) from public.ec022_observaciones t),(select md5(coalesce(string_agg(md5(row_to_json(t)::text),'' order by evento),'')) from public.ec022_aprobaciones t),(select md5(coalesce(string_agg(md5(row_to_json(t)::text),'' order by id),'')) from ec022_privado.descargas_v2 t),(select md5(coalesce(string_agg(md5(row_to_json(t)::text),'' order by serie,periodo,huella),'')) from ec022_privado.revisiones_v2 t),(select md5(coalesce(string_agg(md5(row_to_json(t)::text),'' order by evento),'')) from ec022_privado.aprobaciones_v2 t))::text;"
