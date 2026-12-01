@@ -162,11 +162,5 @@ def main():
     catalog,batches,expected=load_batches(a.file_dir,a.api_dir,a.update_files,a.update_api)
     if not a.apply:
         print(json.dumps({'catalog':len(catalog),'candidate_observations':len(expected),'writes':False}));return
-    try:
-        with psycopg.connect(dsn,autocommit=True) as conn: result=load_lab(conn,catalog,batches,expected)
-    except Exception as exc:
-        # Avoid printing connection strings or credentials.
-        raise SystemExit(f'Lab load failed; the current batch rolled back, prior batches may be committed: {type(exc).__name__}') from None
-    print(json.dumps(result))
-
+    raise SystemExit('Legacy source-hash writer disabled: repeated downloads create duplicate economic revisions; use only after a validated normalized migration exists')
 if __name__=='__main__':main()
