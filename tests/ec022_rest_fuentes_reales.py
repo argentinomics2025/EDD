@@ -22,27 +22,41 @@ def main():
             q.execute("select pg_has_role(current_user,'ec022_validador','SET'),pg_has_role(current_user,'ec022_validador','MEMBER WITH ADMIN OPTION'),exists(select 1 from pg_auth_members m where m.roleid='ec022_validador'::regrole and m.member=(select oid from pg_roles where rolname=current_user) and m.grantor=(select oid from pg_roles where rolname=current_user))")
             can_set,can_admin,edge=q.fetchone()
             if not can_set and not can_admin:raise PermissionError('Validator SET unavailable')
-        def decision(serie,period,huella,action):
+        def decision(serie,period,huella,action,legacy=False,reason='Validacion REST local, datos oficiales'):
             with conn.transaction(),conn.cursor() as q:
                 if not can_set:q.execute('grant ec022_validador to current_user with set true'+('' if edge else ', inherit false'))
                 q.execute('set local role ec022_validador')
-                q.execute("insert into ec022_privado.aprobaciones_v2(serie,periodo,huella,accion,motivo) values (%s,%s,%s,%s,'Validacion REST local, datos oficiales')",(serie,period,huella,action))
+                if legacy:q.execute('insert into public.ec022_aprobaciones(serie,periodo,fuente_sha256,accion,motivo) values (%s,%s,%s,%s,%s)',(serie,period,huella,action,reason))
+                else:q.execute('insert into ec022_privado.aprobaciones_v2(serie,periodo,huella,accion,motivo) values (%s,%s,%s,%s,%s)',(serie,period,huella,action,reason))
                 q.execute('reset role')
                 if not can_set:q.execute('revoke set option for ec022_validador from current_user' if edge else 'revoke ec022_validador from current_user')
-        # Earlier local REST tests explicitly approved synthetic v1 fixtures.
-        # Revoke only series positively marked as test and with known test names;
-        # retain every observation and approval event.
         with conn.cursor() as q:
-            q.execute("select distinct on (a.serie,a.periodo) a.serie,a.periodo,a.accion from public.ec022_aprobaciones a join public.ec022_series s on s.serie=a.serie where s.fuente='test' and (a.serie='test' or a.serie like 'ec022\\_test\\_%' escape '\\') order by a.serie,a.periodo,a.evento desc")
-            synthetic=[(s,p) for s,p,action in q.fetchall() if action=='aprobar']
-        for serie,period in synthetic:
-            with conn.transaction(),conn.cursor() as q:
-                if not can_set:q.execute('grant ec022_validador to current_user with set true'+('' if edge else ', inherit false'))
-                q.execute('set local role ec022_validador')
-                q.execute("insert into public.ec022_aprobaciones(serie,periodo,fuente_sha256,accion,motivo) values (%s,%s,null,'revocar','Retiro de fixture sintetico del REST local')",(serie,period))
-                q.execute('reset role')
-                if not can_set:q.execute('revoke set option for ec022_validador from current_user' if edge else 'revoke ec022_validador from current_user')
-        if synthetic:print('Synthetic legacy approvals revoked:',len(synthetic))
+            q.execute("select r.rolname from pg_auth_members m join pg_roles r on r.oid=m.roleid where m.member=(select oid from pg_roles where rolname=current_user) and m.grantor=(select oid from pg_roles where rolname=current_user) and m.set_option and r.rolname in ('anon','ec022_ingestor','ec022_validador') order by r.rolname")
+            leftover=q.fetchall()
+            if leftover:raise PermissionError('Unexpected temporary SET grants: '+','.join(x[0] for x in leftover))
+        print('Temporary self-granted SET permissions: none')
+        # List exact approved fixtures in each model, and revoke only series
+        # positively marked as test. Never delete historical rows.
+        fixture_names=set()
+        for table,legacy in [('public.ec022_aprobaciones',True),('ec022_privado.aprobaciones_v2',False)]:
+            with conn.cursor() as q:
+                hash_column='fuente_sha256' if legacy else 'huella'
+                q.execute("select distinct on (a.serie,a.periodo) a.serie,a.periodo,a.accion,s.fuente,a."+hash_column+" from "+table+" a join public.ec022_series s on s.serie=a.serie where (lower(trim(s.fuente))='test' or a.serie in ('test','ec022_synthetic_test') or a.serie like 'ec022\\_test\\_%' escape '\\') order by a.serie,a.periodo,a.evento desc")
+                fixtures=q.fetchall()
+            for serie,period,action,source,sha in fixtures:
+                fixture_names.add(serie)
+                if action=='aprobar':
+                    if source.strip().lower()!='test':raise ValueError('Reserved fixture name lacks test provenance: '+serie)
+                    print('Revoking synthetic approval:',table,serie,period,sha,flush=True)
+                    decision(serie,period,None,'revocar',legacy,'Retiro de fixture sintetico del REST local')
+        # Recover from an interrupted prior run, without touching independent approvals.
+        for serie,period,_,_,_,_,_ in candidates:
+            with conn.cursor() as q:
+                q.execute('select accion,motivo from ec022_privado.aprobaciones_v2 where serie=%s and periodo=%s order by evento desc limit 1',(serie,period));last=q.fetchone()
+            if last==('aprobar','Validacion REST local, datos oficiales'):
+                print('Revoking interrupted temporary approval:',serie,period,flush=True)
+                decision(serie,period,None,'revocar')
+            else:print('Prior temporary approval status:',serie,period,last[0] if last else 'none',flush=True)
         published=[]
         try:
             with conn.cursor() as q:
@@ -59,6 +73,8 @@ def main():
             for table in ('ec022_lectura_v2','ec022_observaciones'):
                 for predicate in ('like.ec022_test_*','eq.ec022_synthetic_test','eq.test'):
                     if rest({'select':'serie','serie':predicate,'limit':'1'},table):raise ValueError('Synthetic data publicly visible in '+table)
+                for name in fixture_names:
+                    if rest({'select':'serie','serie':'eq.'+name,'limit':'1'},table):raise ValueError('Synthetic data publicly visible in '+table+': '+name)
             with conn.cursor() as q:
                 q.execute("select serie,periodo from ec022_privado.revisiones_v2 r where serie='bcra_uva' and not exists(select 1 from ec022_privado.aprobaciones_v2 a where a.serie=r.serie and a.periodo=r.periodo) limit 1");pending=q.fetchone()
             if not pending or rest({'select':'serie','serie':'eq.'+pending[0],'periodo':'eq.'+str(pending[1])}):raise ValueError('Pending data exposed or unavailable')
@@ -67,7 +83,15 @@ def main():
             for serie,period,h,_ in published:
                 # Revoke only when this exact test approval committed.
                 with conn.cursor() as q:
-                    q.execute("select accion,huella from ec022_privado.aprobaciones_v2 where serie=%s and periodo=%s order by evento desc limit 1",(serie,period));last=q.fetchone()
-                if last==('aprobar',h):decision(serie,period,None,'revocar')
+                    q.execute("select accion,huella,motivo from ec022_privado.aprobaciones_v2 where serie=%s and periodo=%s order by evento desc limit 1",(serie,period));last=q.fetchone()
+                if last==('aprobar',h,'Validacion REST local, datos oficiales'):decision(serie,period,None,'revocar')
+            with conn.cursor() as q:
+                q.execute("select count(*) from pg_auth_members m join pg_roles r on r.oid=m.roleid where m.member=(select oid from pg_roles where rolname=current_user) and m.grantor=(select oid from pg_roles where rolname=current_user) and m.set_option and r.rolname in ('anon','ec022_ingestor','ec022_validador')")
+                if q.fetchone()[0]:raise PermissionError('Temporary SET permissions remain')
+                for serie,period,_,_ in published:
+                    q.execute('select accion,motivo from ec022_privado.aprobaciones_v2 where serie=%s and periodo=%s order by evento desc limit 1',(serie,period));last=q.fetchone()
+                    if last==('aprobar','Validacion REST local, datos oficiales'):raise RuntimeError('Temporary approval remains: '+serie)
+                    print('Final approval status:',serie,period,last[0] if last else 'none',flush=True)
+            print('Temporary self-granted SET permissions after test: none',flush=True)
 
 if __name__=='__main__':main()

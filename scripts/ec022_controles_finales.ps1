@@ -22,6 +22,12 @@ try{
  $api=[uri][string]$status.env.API_URL;if($api.Scheme -ne 'http' -or $api.Host -notin @('localhost','127.0.0.1','::1') -or !$status.env.ANON_KEY){throw 'API local inesperada'}
  $expected=@('20261127232951_ec022_lab_candidate.sql','20261127235222_ec022_acl_correction.sql','20261128000341_ec022_service_role_fix.sql','20261201140915_ec022_procedencia_compacta.sql')
  foreach($name in $expected){$original=Join-Path $repo ('docs/ec022/migraciones_lab/'+$name);$existing=Join-Path $migrationDir $name;if(!(Test-Path $existing) -or (Get-FileHash $existing).Hash -ne (Get-FileHash $original).Hash){throw "Migracion no coincide: $name"};$version=$name.Substring(0,14);$count=(& $psql @srcArgs -t -A -c "select count(*) from supabase_migrations.schema_migrations where version='$version'"|Out-String).Trim();Check 'Historial inaccesible';if($count -ne '1'){throw "Migracion no aplicada: $name"}}
+ $fix='20261201154340_ec022_no_publicar_fixtures.sql';$fixSource=Join-Path $repo ('docs/ec022/migraciones_lab/'+$fix);$fixLocal=Join-Path $migrationDir $fix
+ $unexpected=@(Get-ChildItem $migrationDir -Filter '*.sql'|Where-Object {$_.Name -notin ($expected+@($fix))});if($unexpected.Count){throw 'Migraciones locales inesperadas; no se aplico ninguna'}
+ if(Test-Path $fixLocal){if((Get-FileHash $fixLocal).Hash -ne (Get-FileHash $fixSource).Hash){throw 'Migracion de fixtures distinta'}}else{Copy-Item -LiteralPath $fixSource -Destination $fixLocal}
+ $fixCount=(& $psql @srcArgs -t -A -c "select count(*) from supabase_migrations.schema_migrations where version='20261201154340'"|Out-String).Trim();Check 'No se pudo verificar historial de fixtures'
+ if($fixCount -eq '0'){& npx.cmd --yes supabase@3.4.0 migration up --workdir $lab --stack $id;Check 'Fallo proteccion incremental de fixtures'}elseif($fixCount -ne '1'){throw 'Historial de fixtures inesperado'}
+ $expected+=@($fix)
  $env:EC022_LAB_PROJECT=$id;$env:EC022_TEST_DSN=[string]$status.env.DB_URL;$env:EC022_API_URL=[string]$status.env.API_URL;$env:EC022_ANON_KEY=[string]$status.env.ANON_KEY;$env:EC022_BCRA_DIR=Join-Path $work 'ec022_bcra_20261201'
  if(Test-Path (Join-Path $work 'deps')){$env:PYTHONPATH=Join-Path $work 'deps'}
  Push-Location $repo
