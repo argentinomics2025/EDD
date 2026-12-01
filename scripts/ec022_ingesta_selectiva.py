@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime,timezone,timedelta
@@ -20,6 +21,9 @@ from scripts.ec022_catalogo import load_catalog
 PROJECT='fvyzacodrrmlxgzhneyt'
 WRITER='ec022_ingest_login'
 FUNCTION='public.ec022_ingestar_compacto(text,date,text,numeric,date,text,text,timestamptz,text,text,text)'
+MIGRATIONS=('20261127232951_ec022_lab_candidate.sql','20261127235222_ec022_acl_correction.sql',
+            '20261128000341_ec022_service_role_fix.sql','20261201140915_ec022_procedencia_compacta.sql',
+            '20261201154340_ec022_no_publicar_fixtures.sql')
 
 
 def digest_file(path):
@@ -52,6 +56,8 @@ def guard(metrics,live_db_bytes,now=None,rollback=False):
 
 def backup_gate(backup,attestation,now=None,rollback=False):
     now=now or datetime.now(timezone.utc);a=json.loads(Path(attestation).read_text(encoding='utf8'))
+    if a.get('backup_scope')=='ec022_scoped':
+        return scoped_recovery_gate(backup,a,now,rollback)
     if a.get('project_ref')!=PROJECT or a.get('backup_scope')!='full_database' or a.get('restored_independently') is not True or a.get('verified_schema_roles_and_data') is not True:raise ValueError('Independent full production backup recovery not attested')
     if rollback:
         t=datetime.fromisoformat(a['verified_at'].replace('Z','+00:00'))
@@ -63,6 +69,61 @@ def backup_gate(backup,attestation,now=None,rollback=False):
     r=subprocess.run([binary,'--list',str(backup)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
     if r.returncode:raise ValueError('Backup archive unreadable')
     return a['backup_sha256']
+
+
+def scoped_recovery_gate(inventory_path,a,now,rollback=False):
+    """Check signed-off, hash-bound evidence; this cannot prove its assertions.
+
+    The inventory is the pre-change artifact; the report records post-migration
+    checks and an isolated rollback rehearsal. No production objects are read or
+    modified here. An independent operator must review the underlying evidence.
+    """
+    if a.get('project_ref')!=PROJECT or a.get('version')!=1:
+        raise ValueError('Scoped evidence project or version mismatch')
+    if rollback:
+        t=datetime.fromisoformat(a['verified_at'].replace('Z','+00:00'))
+        if t.tzinfo is None or t>now:raise ValueError('Recovery verification time is invalid')
+    else:recent(a['verified_at'],now,24*60)
+    inv_hash=digest_file(inventory_path)
+    if inv_hash!=a.get('inventory_sha256'):raise ValueError('Inventory hash mismatch')
+    report_path=a['restore_report']
+    if digest_file(report_path)!=a.get('restore_report_sha256'):raise ValueError('Recovery report hash mismatch')
+    inventory=json.loads(Path(inventory_path).read_text(encoding='utf8'))
+    report=json.loads(Path(report_path).read_text(encoding='utf8'))
+    if inventory.get('project_ref')!=PROJECT or inventory.get('version')!=1:
+        raise ValueError('Inventory project or version mismatch')
+    if not rollback:recent(inventory['captured_at'],now,24*60)
+    else:
+        captured=datetime.fromisoformat(inventory['captured_at'].replace('Z','+00:00'))
+        if captured.tzinfo is None or captured>now:raise ValueError('Inventory time is invalid')
+    if any(type(inventory.get(k)) is not int or inventory[k]!=0 for k in
+           ('ec022_schemas','ec022_relations','ec022_functions','ec022_roles')):
+        raise ValueError('Preexisting EC-022 objects require full recovery')
+    fingerprint=inventory.get('shared_state_sha256','')
+    if not isinstance(fingerprint,str) or not re.fullmatch('[0-9a-f]{64}',fingerprint):
+        raise ValueError('Shared state fingerprint missing')
+    if inventory.get('covers')!=['public_schema_acl','executor_memberships','ec021_definitions_acl','migration_history']:
+        raise ValueError('Incomplete inventory coverage')
+    state=inventory.get('shared_state')
+    if not isinstance(state,dict) or set(state)!=set(inventory['covers']) or any(not state[k] for k in inventory['covers']):raise ValueError('Shared state inventory incomplete')
+    encoded=json.dumps(state,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode('utf8')
+    if hashlib.sha256(encoded).hexdigest()!=fingerprint:raise ValueError('Shared inventory fingerprint mismatch')
+    if report.get('project_ref')!=PROJECT or report.get('inventory_sha256')!=inv_hash or report.get('shared_state_before_sha256')!=fingerprint:
+        raise ValueError('Shared state differs or report is not bound to inventory')
+    after=report.get('shared_state_after')
+    if not isinstance(after,dict) or set(after)!=set(state):raise ValueError('Post-migration inventory incomplete')
+    if any(after[k]!=state[k] for k in state if k!='migration_history'):
+        raise ValueError('Shared permissions or EC-021 definitions changed')
+    history=state['migration_history'];versions=[m[:14] for m in MIGRATIONS]
+    if not isinstance(history,list) or not all(isinstance(v,str) for v in history) or set(history)&set(versions) or after['migration_history']!=history+versions:
+        raise ValueError('Unexpected migration history change')
+    checks=('new_objects_only','migrations_transactional','temporary_permissions_restored',
+            'isolated_rollback_rehearsed','history_preserved','ec021_unchanged','independent_review')
+    if any(report.get(k) is not True for k in checks):raise ValueError('Incomplete scoped recovery checks')
+    root=Path(__file__).resolve().parent.parent/'docs'/'ec022'/'migraciones_lab'
+    expected=[{'name':name,'sha256':digest_file(root/name)} for name in MIGRATIONS]
+    if report.get('migrations')!=expected:raise ValueError('Migration chain differs from reviewed evidence')
+    return inv_hash
 
 
 def check_identity(conn):
