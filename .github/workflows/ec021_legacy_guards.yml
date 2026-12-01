@@ -1,0 +1,44 @@
+name: EC-021 — validación de corte seguro de workflows legacy
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/robot_dolar.yml
+      - .github/workflows/bot_ica_rubros.yml
+      - .github/workflows/keepalive.yml
+      - .github/workflows/ec021_legacy_guards.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate GitHub workflow YAML syntax using pinned parser
+        run: python -m pip install --disable-pip-version-check 'PyYAML==6.0.2'
+      - name: Check scoped guards and absence of destructive actions
+        run: |
+          python - <<'PY'
+          import pathlib, yaml
+          root=pathlib.Path('.github/workflows')
+          names=('robot_dolar.yml','bot_ica_rubros.yml','keepalive.yml')
+          data={n:(root/n).read_text() for n in names}
+          for n,text in data.items():
+              yaml.safe_load(text)
+              assert 'SUPABASE_KEY' not in text
+              assert 'contents: write' not in text
+              assert 'git push' not in text.split('jobs:',1)[-1]
+          assert 'schedule:' not in data['robot_dolar.yml']
+          assert 'schedule:' not in data['bot_ica_rubros.yml']
+          assert 'if: ${{ false }}' in data['robot_dolar.yml']
+          assert 'if: ${{ false }}' in data['bot_ica_rubros.yml']
+          assert 'run: |' in data['robot_dolar.yml']
+          assert '--allow-empty' not in data['keepalive.yml']
+          print('EC021_LEGACY_SAFETY_PASS')
+          PY
