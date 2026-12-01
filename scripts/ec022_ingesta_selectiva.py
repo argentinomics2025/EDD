@@ -112,8 +112,21 @@ def scoped_recovery_gate(inventory_path,a,now,rollback=False):
         raise ValueError('Shared state differs or report is not bound to inventory')
     after=report.get('shared_state_after')
     if not isinstance(after,dict) or set(after)!=set(state):raise ValueError('Post-migration inventory incomplete')
-    if any(after[k]!=state[k] for k in state if k!='migration_history'):
+    if any(after[k]!=state[k] for k in state if k not in ('migration_history','public_schema_acl')):
         raise ValueError('Shared permissions or EC-021 definitions changed')
+    before_acl=state['public_schema_acl'];after_acl=after['public_schema_acl']
+    if not isinstance(before_acl,dict) or set(before_acl)!={'owner','entries'} or not isinstance(after_acl,dict) or set(after_acl)!={'owner','entries'} or before_acl['owner']!=after_acl['owner']:
+        raise ValueError('Public schema ACL inventory invalid')
+    if not isinstance(before_acl['entries'],list) or not isinstance(after_acl['entries'],list):raise ValueError('Public schema ACL inventory invalid')
+    executor=inventory.get('executor_role')
+    if not isinstance(executor,str) or not executor or not isinstance(before_acl['owner'],str) or not before_acl['owner']:raise ValueError('Executor or owner missing')
+    additions=[];prior=[]
+    for entry in after_acl['entries']:
+        if not isinstance(entry,dict) or set(entry)!={'grantee','grantor','privilege_type','is_grantable'}:raise ValueError('Public schema ACL entry invalid')
+        (additions if entry['grantee'] in ('ec022_escritor_funcion','ec022_lector_aprobaciones') else prior).append(entry)
+    normalize=lambda entries:sorted(json.dumps(e,sort_keys=True,separators=(',',':')) for e in entries)
+    if normalize(prior)!=normalize(before_acl['entries']):raise ValueError('Existing public schema privileges changed')
+    if len(additions)!=2 or {e['grantee'] for e in additions}!={'ec022_escritor_funcion','ec022_lector_aprobaciones'} or any(e['privilege_type']!='USAGE' or e['is_grantable'] is not False or e['grantor'] not in (before_acl['owner'],executor) for e in additions):raise ValueError('Unexpected new public schema privileges')
     history=state['migration_history'];versions=[m[:14] for m in MIGRATIONS]
     if not isinstance(history,list) or not all(isinstance(v,str) for v in history) or set(history)&set(versions) or after['migration_history']!=history+versions:
         raise ValueError('Unexpected migration history change')

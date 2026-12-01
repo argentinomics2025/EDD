@@ -16,10 +16,12 @@ class ScopedRecoveryTests(unittest.TestCase):
         self.inventory_path=self.dir/'inventory.json'; self.report_path=self.dir/'report.json'; self.att_path=self.dir/'attestation.json'
         covers=['public_schema_acl','executor_memberships','ec021_definitions_acl','migration_history']
         state={k:['captured evidence'] for k in covers}
+        state['public_schema_acl']={'owner':'owner','entries':[{'grantee':'existing','grantor':'owner','privilege_type':'USAGE','is_grantable':False}]}
         state_hash=hashlib.sha256(json.dumps(state,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
-        self.inv={'version':1,'project_ref':PROJECT,'captured_at':'2026-12-01T11:30:00Z','covers':covers,'shared_state':state,'shared_state_sha256':state_hash,'ec022_schemas':0,'ec022_relations':0,'ec022_functions':0,'ec022_roles':0}
+        self.inv={'version':1,'project_ref':PROJECT,'executor_role':'executor','captured_at':'2026-12-01T11:30:00Z','covers':covers,'shared_state':state,'shared_state_sha256':state_hash,'ec022_schemas':0,'ec022_relations':0,'ec022_functions':0,'ec022_roles':0}
         root=Path(__file__).resolve().parent.parent/'docs'/'ec022'/'migraciones_lab'
-        after=state|{'migration_history':state['migration_history']+[n[:14] for n in MIGRATIONS]}
+        added=[{'grantee':r,'grantor':'owner','privilege_type':'USAGE','is_grantable':False} for r in ('ec022_escritor_funcion','ec022_lector_aprobaciones')]
+        after=state|{'migration_history':state['migration_history']+[n[:14] for n in MIGRATIONS], 'public_schema_acl':{'owner':'owner','entries':state['public_schema_acl']['entries']+added}}
         self.report={'project_ref':PROJECT,'shared_state_before_sha256':state_hash,'shared_state_after':after,'migrations':[{'name':n,'sha256':digest_file(root/n)} for n in MIGRATIONS]}
         for key in ('new_objects_only','migrations_transactional','temporary_permissions_restored','isolated_rollback_rehearsed','history_preserved','ec021_unchanged','independent_review'):self.report[key]=True
         self.att={'version':1,'project_ref':PROJECT,'backup_scope':'ec022_scoped','verified_at':'2026-12-01T11:59:00Z','restore_report':str(self.report_path)}
@@ -51,9 +53,9 @@ class ScopedRecoveryTests(unittest.TestCase):
             self.inv[field]=0
 
     def test_changed_scope_state_migrations_or_project_rejected(self):
-        self.report['shared_state_after']['public_schema_acl']=['unexpected'];self.write()
+        valid_acl=self.report['shared_state_after']['public_schema_acl'];self.report['shared_state_after']['public_schema_acl']=['unexpected'];self.write()
         with self.assertRaises(ValueError):self.gate()
-        self.report['shared_state_after']['public_schema_acl']=self.inv['shared_state']['public_schema_acl']
+        self.report['shared_state_after']['public_schema_acl']=valid_acl
         self.report['shared_state_after']['migration_history']=['unexpected'];self.write()
         with self.assertRaises(ValueError):self.gate()
         self.report['shared_state_after']['migration_history']=self.inv['shared_state']['migration_history']+[n[:14] for n in MIGRATIONS]
@@ -69,6 +71,17 @@ class ScopedRecoveryTests(unittest.TestCase):
         self.inv['captured_at']='2026-11-29T11:30:00Z';self.att['verified_at']='2026-11-29T11:59:00Z';self.write()
         with self.assertRaises(ValueError):self.gate()
         self.assertEqual(self.gate(rollback=True),self.att['inventory_sha256'])
+
+    def test_only_two_bounded_public_grants_allowed(self):
+        entries=self.report['shared_state_after']['public_schema_acl']['entries']
+        entries[-1]['privilege_type']='CREATE';self.write()
+        with self.assertRaises(ValueError):self.gate()
+        entries[-1]['privilege_type']='USAGE';entries[-1]['is_grantable']=True;self.write()
+        with self.assertRaises(ValueError):self.gate()
+        entries[-1]['is_grantable']=False;entries[-1]['grantor']='unexpected';self.write()
+        with self.assertRaises(ValueError):self.gate()
+        entries[-1]['grantor']='owner';entries[0]['privilege_type']='CREATE';self.write()
+        with self.assertRaises(ValueError):self.gate()
 
     def test_full_backup_path_remains_available(self):
         backup=self.dir/'full.dump';backup.write_bytes(b'dump');report=self.dir/'full.json';report.write_bytes(b'report')
