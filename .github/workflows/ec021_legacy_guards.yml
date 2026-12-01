@@ -7,6 +7,7 @@ on:
       - .github/workflows/bot_ica_rubros.yml
       - .github/workflows/keepalive.yml
       - .github/workflows/ec021_legacy_guards.yml
+      - scripts/bot_ica_rubros.py
 permissions:
   contents: read
 jobs:
@@ -40,5 +41,11 @@ jobs:
           assert ('if: ' + chr(36) + '{{ false }}') in data['bot_ica_rubros.yml']
           assert 'run: |' in data['robot_dolar.yml']
           assert '--allow-empty' not in data['keepalive.yml']
-          print('EC021_LEGACY_SAFETY_PASS')
+          script=pathlib.Path('scripts/bot_ica_rubros.py').read_text()
+          for token in ('SUPABASE_KEY','.delete(','.insert(','requests.get','create_client'):
+              assert token not in script, token
+          import subprocess,sys
+          p=subprocess.run([sys.executable,'scripts/bot_ica_rubros.py'],capture_output=True,text=True)
+          assert p.returncode != 0 and 'EC021_ICA_RUBROS_LEGACY_DISABLED' in p.stderr
+                    print('EC021_LEGACY_SAFETY_PASS')
           PY
