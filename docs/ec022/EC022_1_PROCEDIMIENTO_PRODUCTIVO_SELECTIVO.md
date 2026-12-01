@@ -1,6 +1,6 @@
 # EC-022.1: procedimiento productivo selectivo para revisión
 
-Estado al 1 de diciembre de 2026: **preparado para revisión, no listo para ejecutar y no autorizado para producción**. No efectuar merge, migraciones, escrituras ni habilitar automatización desde este procedimiento. El PR #72 continúa Draft. No iniciar EC-022.2 con base en este documento.
+Estado al 1 de diciembre de 2026: **adaptación selectiva ensayada en PostgreSQL aislado; ejecución productiva no autorizada**. No efectuar merge, migraciones, escrituras ni habilitar automatización desde este procedimiento. El PR #72 continúa Draft. El eventual cierre con las cinco exclusiones requiere aprobación explícita de ARGUS; no iniciar EC-022.2 por esta propuesta.
 
 ## Selección propuesta y exclusiones
 
@@ -21,7 +21,15 @@ La propuesta conservadora contiene 12 series, 27.064 revisiones semánticas y 27
 | `indec_salarios_total_base_2016` | Mensual, índice base 2016 | 120 |
 | `ripte_variacion_mensual_publicada` | Mensual, variación porcentual publicada | 385 |
 
-Conservar las bases separadas y las tasas UVA y agregada con su respectivo alcance. Excluir íntegramente, incluida su aprobación y exposición, `bcra_hipotecarios_uva_monto_miles_ars` y `bcra_monto_otorgado_hipotecario` por comparabilidad no resuelta; `bcra_saldo_hipotecario_total` y `bcra_saldo_hipotecario_vivienda` por comparabilidad monetaria histórica pendiente; y `ripte_nominal` por la discrepancia CSV/PDF de noviembre de 2017. Conservar sus fuentes y revisiones existentes en el laboratorio, sin rellenar faltantes. Esta selección no satisface todos los indicadores obligatorios de EC-022.1; no declarar la subtarea cerrada hasta resolverlos.
+Conservar las bases separadas y las tasas UVA y agregada con su respectivo alcance. No aprobar ni exponer los siguientes pendientes, propuestos como registros diferenciados para un eventual cierre con observaciones, **sujeto a aprobación del usuario**:
+
+1. `bcra_hipotecarios_uva_monto_miles_ars`: aclarar escala, cobertura y comparabilidad con 4291.
+2. `bcra_monto_otorgado_hipotecario`: aclarar alcance y discrepancia con la serie UVA.
+3. `bcra_saldo_hipotecario_total`: validar moneda y comparabilidad histórica.
+4. `bcra_saldo_hipotecario_vivienda`: validar moneda histórica y cobertura con huecos.
+5. `ripte_nominal`: conciliar la discrepancia CSV/PDF de noviembre de 2017, preservando las revisiones.
+
+Conservar sus fuentes y revisiones existentes en el laboratorio, sin rellenar faltantes. El cierre con observaciones no está concedido ni se ha solicitado modificar el Plan Maestro.
 
 ## Capacidad y límites compartidos
 
@@ -29,12 +37,18 @@ ARGUS informó capturas vigentes: GitHub Free, USD 0,06 de consumo bruto bonific
 
 Propuesta conservadora: alerta al 80% de cada cuota medida (400 MB de base; 4 GB de egreso sobre 5 GB); detener y no iniciar nuevas transacciones EC-022 al alcanzar 425 MB de base o 4,5 GB de egreso, o antes si el lote más una reserva mínima de 50 MB excede los 500 MB, si la medición falta o es obsoleta, o si el crecimiento compartido compromete la reserva. No detener ni modificar EC-021: el responsable debe observar el total compartido y su tendencia. GitHub Actions conserva el presupuesto facturable de USD 0; no habilitar consumo si faltan cupos vigentes o se requiere ampliar el gasto. Estos umbrales no son una previsión ni una configuración activa; falta su aprobación y un canal de monitoreo y alarma operacional efectivo. No se conoce una proyección cuantificada de crecimiento conjunto a 90 días.
 
-## Bloqueos reales antes de pedir autorización de ejecución
+## Controles implementados y requisitos de ejecución
 
-1. `scripts/ec022_escritor_normalizado.py` acepta únicamente el laboratorio, procesa todas las series y requiere un indicador local; **no implementa la lista selectiva ni una identidad productiva exclusiva**. No eludir esas barreras ni ejecutar SQL manual que las sustituya. Preparar y ensayar una vía de escritura exclusiva que garantice la selección exacta, conservación de la procedencia, reanudación idempotente y verificación del tamaño antes de cada lote.
-2. La automatización actual `.github/workflows/ec022_probe_manual.yml` es manual, de lectura y desactivada; su control de capacidad no protege por sí solo un proceso de ingesta, no consulta el egreso ni verifica todos los presupuestos. No presentarla como una alarma automática operativa.
+1. `scripts/ec022_ingesta_selectiva.py` verifica la selección congelada, el CAS y cada manifiesto; acepta únicamente la identidad `ec022_ingest_login` en el proyecto específico, TLS `verify-full`, sin superusuario, bypass RLS, DDL, escritura directa ni membresías ajenas. Usa temporalmente `ec022_ingestor` y su función autorizada. Está desactivado por defecto; no crea ni aprovisiona identidades, catálogo, migraciones o credenciales. La cuenta aún no existe en producción y solo podrá crearse tras autorización final.
+2. Antes de cada lote de 100 apariciones el escritor relee una medición compartida con antigüedad máxima de 15 minutos, estima crecimiento de base/egreso y detiene ante presupuesto o capacidad insuficientes. La cuota y las proyecciones deben provenir de mediciones externas confiables; no son telemetría en vivo y una reserva no garantiza ausencia de una carrera con cargas EC-021. La automatización existente sigue manual, solo lectura y desactivada; no hay alerta externa operativa.
 3. La consulta de solo lectura al proyecto `argentinomics-db` encontró PostgreSQL 17.6, ninguna de las cuatro identidades EC-022 y ningún objeto con prefijo `ec022` o esquema `ec022_privado`; las migraciones EC-021 permanecen en el historial. Esta comprobación no es una auditoría completa de permisos por defecto, grants heredados ni una autorización para aplicarlas. El responsable debe completar la revisión efectiva del destino y del archivo de evidencias antes de ejecutar.
-4. Verificar almacenamiento, titularidad y retención del paquete externo, confirmar la lista y los límites, y disponer de un respaldo productivo actual recuperable; el ZIP ya verificado es del laboratorio, no un backup de producción. La lectura inicial de series y autorización de publicaciones siguen separadas.
+4. Verificar almacenamiento, titularidad y retención del paquete externo, confirmar la lista y los límites, y disponer de un respaldo productivo actual recuperable; el ZIP ya verificado es del laboratorio, no un backup de producción. El escritor exige un dump legible de la base completa y una atestación con SHA-256 del dump y del informe de restauración independiente de esquema, roles y datos, no anterior a 24 horas. Esa atestación es documental y requiere revisión humana; el escritor no puede demostrar por sí mismo que la restauración ocurrió. La lectura inicial de series y autorización de publicaciones siguen separadas.
+
+La prueba directamente afectada en PostgreSQL aislado, con rol LOGIN exclusivo y datos sintéticos de capacidad, insertó 27.064 revisiones y reconoció 27.054 apariciones repetidas; la segunda pasada devolvió cero inserciones y 54.118 sin cambio. Se comprobaron rollback de un lote contradictorio, parada de capacidad sin escritura residual y controles unitarios de presupuesto, frescura y respaldo. La identidad productiva, las métricas y el backup real todavía no existen o no se han verificado; no se realizó ningún cambio productivo.
+
+Para una única ejecución del escritor, después de las migraciones, catálogo y rol previamente aprobados, el operador debe aportar la selección exacta y su archivo de fuentes/manifiestos, una captura reciente en JSON con `project_ref`, `measured_at`, `dashboard_db_bytes`, `db_baseline_bytes` medido al mismo tiempo, `db_quota_bytes`, `shared_growth_90d_bytes`, `egress_bytes`, `egress_quota_bytes`, `egress_growth_to_cycle_end_bytes`, `batch_estimate_bytes`, `github_actions_billing_limit_usd=0`, `github_billing_block=true` e `incremental_cost_usd=0`. Todas las cantidades de capacidad son bytes decimales. El archivo debe mantenerse actualizado durante toda la ejecución; si faltan datos, son antiguos o los límites se alcanzan, el proceso se detiene.
+
+La atestación JSON de respaldo debe indicar `project_ref`, `backup_scope=full_database`, `backup_sha256`, `verified_at`, `restored_independently=true`, `verified_schema_roles_and_data=true`, la ruta `restore_report` y su `restore_report_sha256`. El dump se comprueba con `pg_restore --list`. La credencial de la identidad exclusiva se entrega mediante un mecanismo seguro a `EC022_DATABASE_URL`, sin imprimirla; únicamente tras la autorización final se habilita `EC022_PRODUCTIVO_HABILITADO=1` y se ejecuta `python -m scripts.ec022_ingesta_selectiva` con `--selection`, `--archive`, `--provenance`, `--capacity`, `--backup`, `--backup-attestation` y `--apply`. El endpoint admitido es `db.fvyzacodrrmlxgzhneyt.supabase.co`, base `postgres` y `sslmode=verify-full`. La disponibilidad de esa conexión debe comprobarse sin bajar TLS. No se proporciona una instrucción de producción lista para copiar mientras falten esos elementos.
 
 ## Secuencia de ejecución propuesta, posterior a los bloqueos y a la autorización final
 
