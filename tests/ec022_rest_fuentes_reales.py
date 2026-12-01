@@ -1,12 +1,27 @@
 """Exercise published official observations through local REST and revoke them."""
 import json
 import os
+import re
 from decimal import Decimal
 from urllib.parse import urlencode,urlsplit
 from urllib.request import Request,urlopen
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from scripts.ec022_cargar_laboratorio import api_batches
+
+
+def fixture_provenance(series,source,frequency,unit,currency,base,definition,kind,scope,legacy,period,digest,value,url):
+    """Accept only complete signatures emitted by the recorded test generators."""
+    historical=(series=='test' or bool(re.fullmatch(r'ec022_test_[0-9a-f]{12}',series)))
+    if legacy and historical:
+        return (source==series and frequency=='monthly' and unit=='index' and currency is None
+                and base==series and definition==series and kind is None and scope is None
+                and str(period)=='2020-01-01' and url=='https://example.test'
+                and ((digest=='a'*64 and value==Decimal('100')) or (digest=='b'*64 and value==Decimal('101'))))
+    compact=(series=='ec022_synthetic_test' and definition=='Solo prueba transaccional') or (bool(re.fullmatch(r'ec022_test_[0-9a-f]{16}',series)) and definition=='Prueba sintetica de concurrencia')
+    return (not legacy and compact and source=='test' and frequency=='diaria' and unit=='indice'
+            and currency is None and base is None and kind=='nivel' and scope=='general'
+            and str(period)=='1900-01-01' and value==Decimal('1') and url=='https://api.bcra.gob.ar/test')
 
 
 def main():
@@ -35,21 +50,7 @@ def main():
             leftover=q.fetchall()
             if leftover:raise PermissionError('Unexpected temporary SET grants: '+','.join(x[0] for x in leftover))
         print('Temporary self-granted SET permissions: none')
-        # List exact approved fixtures in each model, and revoke only series
-        # positively marked as test. Never delete historical rows.
-        fixture_names=set()
-        for table,legacy in [('public.ec022_aprobaciones',True),('ec022_privado.aprobaciones_v2',False)]:
-            with conn.cursor() as q:
-                hash_column='fuente_sha256' if legacy else 'huella'
-                q.execute("select distinct on (a.serie,a.periodo) a.serie,a.periodo,a.accion,s.fuente,a."+hash_column+" from "+table+" a join public.ec022_series s on s.serie=a.serie where (lower(trim(s.fuente))='test' or a.serie in ('test','ec022_synthetic_test') or a.serie like 'ec022\\_test\\_%' escape '\\') order by a.serie,a.periodo,a.evento desc")
-                fixtures=q.fetchall()
-            for serie,period,action,source,sha in fixtures:
-                fixture_names.add(serie)
-                if action=='aprobar':
-                    if source.strip().lower()!='test':raise ValueError('Reserved fixture name lacks test provenance: '+serie)
-                    print('Revoking synthetic approval:',table,serie,period,sha,flush=True)
-                    decision(serie,period,None,'revocar',legacy,'Retiro de fixture sintetico del REST local')
-        # Recover from an interrupted prior run, without touching independent approvals.
+        # Resolve remnants of an interrupted prior test before inspecting fixtures.
         for serie,period,_,_,_,_,_ in candidates:
             with conn.cursor() as q:
                 q.execute('select accion,motivo from ec022_privado.aprobaciones_v2 where serie=%s and periodo=%s order by evento desc limit 1',(serie,period));last=q.fetchone()
@@ -57,6 +58,24 @@ def main():
                 print('Revoking interrupted temporary approval:',serie,period,flush=True)
                 decision(serie,period,None,'revocar')
             else:print('Prior temporary approval status:',serie,period,last[0] if last else 'none',flush=True)
+        # List exact approved fixtures in each model, and revoke only series
+        # positively marked as test. Never delete historical rows.
+        fixture_names=set()
+        for table,legacy in [('public.ec022_aprobaciones',True),('ec022_privado.aprobaciones_v2',False)]:
+            with conn.cursor() as q:
+                hash_column='fuente_sha256' if legacy else 'huella'
+                q.execute("select distinct on (a.serie,a.periodo) a.serie,a.periodo,a.accion,s.fuente,a."+hash_column+",s.frecuencia,s.unidad,s.moneda,s.base,s.definicion,s.tipo,s.ambito from "+table+" a join public.ec022_series s on s.serie=a.serie where (lower(trim(s.fuente))='test' or a.serie in ('test','ec022_synthetic_test') or a.serie like 'ec022\\_test\\_%' escape '\\') order by a.serie,a.periodo,a.evento desc")
+                fixtures=q.fetchall()
+            for serie,period,action,source,sha,frequency,unit,currency,base,definition,kind,scope in fixtures:
+                fixture_names.add(serie)
+                if action=='aprobar':
+                    with conn.cursor() as q:
+                        if legacy:q.execute('select valor,fuente_url from public.ec022_observaciones where serie=%s and periodo=%s and fuente_sha256=%s',(serie,period,sha))
+                        else:q.execute('select r.valor,d.fuente_url from ec022_privado.revisiones_v2 r join ec022_privado.descargas_v2 d on d.id=r.descarga_primera where r.serie=%s and r.periodo=%s and r.huella=%s',(serie,period,sha))
+                        evidence=q.fetchone()
+                    if not evidence or not fixture_provenance(serie,source,frequency,unit,currency,base,definition,kind,scope,legacy,period,sha,*evidence):raise ValueError('Reserved fixture metadata does not match a recorded generator: '+serie)
+                    print('Revoking synthetic approval:',table,serie,period,sha,flush=True)
+                    decision(serie,period,None,'revocar',legacy,'Retiro de fixture sintetico del REST local')
         published=[]
         try:
             with conn.cursor() as q:
