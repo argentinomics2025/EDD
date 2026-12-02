@@ -5,7 +5,7 @@
 ## Prerrequisitos comunes
 
 - Checkout de `EDD` con las modificaciones de las etapas, selección `outputs/EC022_1_seleccion_propuesta.json`, CAS y manifiestos recuperados. El ejemplo supone `work/EDD` bajo el directorio de trabajo de EC-022.
-- Python con `psycopg`, TLS y conectividad al host directo `db.fvyzacodrrmlxgzhneyt.supabase.co`, base `postgres`, puerto 5432, `sslmode=verify-full`. El uso del Session Pooler todavía no está implementado en estos componentes. `EC022_ADMIN_DSN` se proporciona por canal privado y debe conectar como `postgres`; `session_user` y `current_user` deben ser `postgres`. No colocar contraseñas en comandos, archivos, logs o GitHub.
+- Python con `psycopg`, TLS y conectividad al Session Pooler autorizado `aws-1-us-east-2.pooler.supabase.com`, base `postgres`, puerto 5432 y `sslmode=verify-full`; el host directo `db.fvyzacodrrmlxgzhneyt.supabase.co` también sigue permitido. En el Session Pooler el usuario administrador de conexión es `postgres.fvyzacodrrmlxgzhneyt`; `session_user` y `current_user` deben resultar `postgres`. `EC022_ADMIN_DSN` se proporciona por canal privado. No colocar contraseñas en comandos, archivos, logs o GitHub.
 - Medición vigente en JSON `capacidad.json`, preparada con datos reales. Los campos exactos están en `docs/ec022/EC022_1_PROCEDIMIENTO_PRODUCTIVO_SELECTIVO.md`: incluye cuota y crecimiento compartido, egreso y presupuesto de Actions. La lectura no es telemetría automática: actualizarla durante la ejecución. Parar si falta, supera 15 minutos o el guardia rechaza capacidad.
 - Confirmar que el respaldo y sus archivos estén protegidos y que la revisión independiente se documente. El inventario captura las tablas EC-021 identificadas por el módulo; no es un inventario exhaustivo de todas las dependencias o privilegios indirectos. Cualquier diferencia, objeto EC-022 previo, capacidad insuficiente o conflicto con EC-021 obliga a detenerse.
 
@@ -47,7 +47,7 @@ La etapa verifica hashes de los cinco archivos, selección y capacidad; compara 
 
 ## 3. Catálogo e identidades
 
-Cargar en memoria privada `EC022_INGEST_PASSWORD` y `EC022_PUBLISH_PASSWORD`, distintas y de al menos 24 caracteres. Las contraseñas no se pasan como argumentos. El operador debe conservarlas mediante el mecanismo de secretos existente. Preparar conexiones `EC022_DATABASE_URL` y `EC022_VALIDATOR_DSN` con los usuarios `ec022_ingest_login` y `ec022_publish_login` respectivamente y TLS `verify-full`, sin `hostaddr` ni servicio alternativo.
+Cargar en memoria privada `EC022_INGEST_PASSWORD` y `EC022_PUBLISH_PASSWORD`, distintas y de al menos 24 caracteres. Las contraseñas no se pasan como argumentos. El operador debe conservarlas mediante el mecanismo de secretos existente. Para el Session Pooler, preparar `EC022_DATABASE_URL` y `EC022_VALIDATOR_DSN` con los usuarios `ec022_ingest_login.fvyzacodrrmlxgzhneyt` y `ec022_publish_login.fvyzacodrrmlxgzhneyt` respectivamente y TLS `verify-full`, sin `hostaddr` ni servicio alternativo. En el host directo, usar los nombres de roles sin sufijo.
 
 ```powershell
 python -m scripts.ec022_etapas_productivas provision --capacity $capacity --selection $selection --archive $archive --provenance $provenance --baseline $baseline --baseline-sha256 $baselineHash --output ../ec022_produccion/aprovisionamiento.json --apply
@@ -94,4 +94,4 @@ Comprobar REST y estado de EC-021. El rollback agrega eventos de revocación; no
 
 ## Límites antes de autorización
 
-Las etapas de migración y aprovisionamiento se ensayaron en PostgreSQL 17 local con un fixture, no en Supabase administrado. La secuencia completa de estas nuevas etapas con el escritor, REST real y revisión independiente todavía no se ensayó de extremo a extremo. No está verificada la conectividad del host directo ni existe evidencia posmigración real. El resultado es una preparación por etapas para revisión, no una garantía de ejecución productiva; completar las verificaciones posibles y revisar riesgos antes de autorizar.
+Las etapas de migración y aprovisionamiento se ensayaron en PostgreSQL 17 local con un fixture, no en Supabase administrado. La secuencia completa de estas nuevas etapas con el escritor, REST real y revisión independiente todavía no se ensayó de extremo a extremo. La autenticación por Session Pooler y la evidencia posmigración real siguen pendientes. El resultado es una preparación por etapas para revisión, no una garantía de ejecución productiva; completar las verificaciones posibles y revisar riesgos antes de autorizar.

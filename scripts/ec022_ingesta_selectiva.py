@@ -14,7 +14,7 @@ import subprocess
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from scripts.ec022_conexion import validate_target
 from scripts.ec022_seleccion_productiva import COUNTS,EXPECTED_SELECTION,validate
 from scripts.ec022_catalogo import load_catalog
 
@@ -198,8 +198,7 @@ def main():
         print(json.dumps({'mode':'offline','selection_sha256':EXPECTED_SELECTION,'series':len(counts),'revisions':sum(counts.values()),'source_appearances':len(rows),'writes':False}));return
     if os.environ.get('EC022_PRODUCTIVO_HABILITADO')!='1':raise SystemExit('Production execution is disabled')
     backup_gate(a.backup,a.backup_attestation)
-    dsn=os.environ.get('EC022_DATABASE_URL','');parts=conninfo_to_dict(dsn)
-    if parts.get('host')!=f'db.{PROJECT}.supabase.co' or parts.get('dbname')!='postgres' or parts.get('user')!=WRITER or parts.get('sslmode')!='verify-full' or parts.get('hostaddr') or parts.get('service') or parts.get('port','5432')!='5432':raise SystemExit('Unexpected production endpoint or identity')
+    dsn=os.environ.get('EC022_DATABASE_URL','');validate_target(dsn,WRITER)
     try:
         with psycopg.connect(dsn,autocommit=True) as conn:result=run(conn,rows,a.capacity)
     except Exception as e:raise SystemExit('Batch stopped; current transaction rolled back. Prior committed batches are retained. '+type(e).__name__) from None

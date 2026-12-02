@@ -10,16 +10,12 @@ import os
 from datetime import datetime,timezone
 from pathlib import Path
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from scripts.ec022_conexion import validate_target
 from scripts.ec022_ingesta_selectiva import PROJECT,MIGRATIONS
 
 
 def target(dsn):
-    p=conninfo_to_dict(dsn)
-    if (p.get('host')!=f'db.{PROJECT}.supabase.co' or p.get('dbname')!='postgres'
-        or p.get('user')!='postgres' or p.get('sslmode')!='verify-full'
-        or p.get('hostaddr') or p.get('service') or p.get('port','5432')!='5432'):
-        raise ValueError('Unexpected production database endpoint or identity')
+    validate_target(dsn,'postgres')
 
 
 def capture(conn,read_only=True):

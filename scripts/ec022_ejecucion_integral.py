@@ -13,7 +13,7 @@ from decimal import Decimal
 from urllib.parse import urlencode,urlsplit
 from urllib.request import Request,urlopen
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from scripts.ec022_conexion import validate_target
 from scripts.ec022_ingesta_selectiva import PROJECT,WRITER,backup_gate,check_identity as check_writer,run
 from scripts.ec022_publicacion_selectiva import VALIDATOR,check_identity as check_validator,publish,unique_revisions
 from scripts.ec022_catalogo import load_catalog
@@ -33,8 +33,7 @@ def public_key(key):
 
 
 def target(dsn,role):
-    p=conninfo_to_dict(dsn)
-    if p.get('host')!=f'db.{PROJECT}.supabase.co' or p.get('dbname')!='postgres' or p.get('user')!=role or p.get('sslmode')!='verify-full' or p.get('hostaddr') or p.get('service') or p.get('port','5432')!='5432':raise ValueError('Unexpected endpoint or identity')
+    validate_target(dsn,role)
 
 
 def reconcile(conn,revisions):

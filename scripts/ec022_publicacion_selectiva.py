@@ -10,7 +10,7 @@ import os
 import re
 from pathlib import Path
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from scripts.ec022_conexion import validate_target
 from scripts.ec022_ingesta_selectiva import PROJECT,backup_gate,guard
 from scripts.ec022_seleccion_productiva import validate
 
@@ -78,8 +78,7 @@ def main():
     if os.environ.get('EC022_PRODUCTIVO_HABILITADO')!='1':raise SystemExit('Production execution is disabled')
     if not a.run_id or not re.fullmatch(r'[0-9a-f]{32}',a.run_id):raise SystemExit('A stable 32-digit hexadecimal run id is required')
     backup_gate(a.backup,a.backup_attestation,rollback=a.rollback)
-    dsn=os.environ.get('EC022_VALIDATOR_DSN','');parts=conninfo_to_dict(dsn)
-    if parts.get('host')!=f'db.{PROJECT}.supabase.co' or parts.get('dbname')!='postgres' or parts.get('user')!=VALIDATOR or parts.get('sslmode')!='verify-full' or parts.get('hostaddr') or parts.get('service') or parts.get('port','5432')!='5432':raise SystemExit('Unexpected production endpoint or identity')
+    dsn=os.environ.get('EC022_VALIDATOR_DSN','');validate_target(dsn,VALIDATOR)
     try:
         with psycopg.connect(dsn,autocommit=True) as conn:result=publish(conn,revisions,a.capacity,a.run_id,a.rollback)
     except Exception as e:raise SystemExit('Publication stopped; current batch rolled back. Prior committed events are retained. '+type(e).__name__) from None
