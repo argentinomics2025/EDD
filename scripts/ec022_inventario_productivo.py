@@ -22,10 +22,10 @@ def target(dsn):
         raise ValueError('Unexpected production database endpoint or identity')
 
 
-def capture(conn):
+def capture(conn,read_only=True):
     """Capture a consistent catalog-only snapshot; never inspect row contents."""
     with conn.transaction(),conn.cursor() as q:
-        q.execute('set transaction isolation level repeatable read read only')
+        if read_only:q.execute('set transaction isolation level repeatable read read only')
         q.execute("select current_database(),session_user,current_user,clock_timestamp(),pg_database_size(current_database())")
         database,session,user,captured,size=q.fetchone()
         if (database,session,user)!=('postgres','postgres','postgres'):raise ValueError('Unexpected live database identity')
@@ -92,7 +92,7 @@ def compare(before,after):
         raise ValueError('Executor mismatch')
     if before.get('ec022_counts')!={'schemas':0,'relations':0,'functions':0,'roles':0}:
         raise ValueError('Preexisting EC-022 objects require full recovery')
-    if before.get('ec021')!=after.get('ec021') or before.get('memberships')!=after.get('memberships'):
+    if any(json.dumps(before.get(k),sort_keys=True)!=json.dumps(after.get(k),sort_keys=True) for k in ('ec021','memberships')):
         raise ValueError('EC-021 metadata or memberships changed')
     if after.get('migration_history')!=before.get('migration_history',[])+[name[:14] for name in MIGRATIONS]:
         raise ValueError('Migration history differs')
@@ -109,11 +109,14 @@ def compare(before,after):
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--output',required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--output',required=True);p.add_argument('--compare-before');a=p.parse_args()
     dsn=os.environ.get('EC022_ADMIN_DSN','');target(dsn)
     out=Path(a.output)
     if out.exists():raise SystemExit('Refusing to overwrite inventory')
     with psycopg.connect(dsn,autocommit=True) as conn:inventory=capture(conn)
+    if a.compare_before:
+        before=json.loads(Path(a.compare_before).read_text(encoding='utf8'))
+        inventory={'snapshot':inventory,'comparison':compare(before,inventory),'baseline_sha256':hashlib.sha256(Path(a.compare_before).read_bytes()).hexdigest()}
     encoded=(json.dumps(inventory,ensure_ascii=False,sort_keys=True,indent=2)+'\n').encode('utf8')
     with out.open('xb') as f:f.write(encoded)
     print(json.dumps({'inventory':str(out),'sha256':hashlib.sha256(encoded).hexdigest(),'database_writes':False}))
