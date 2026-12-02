@@ -34,7 +34,7 @@ def public_key(key):
 
 def target(dsn,role):
     p=conninfo_to_dict(dsn)
-    if p.get('host')!=f'db.{PROJECT}.supabase.co' or p.get('dbname')!='postgres' or p.get('user')!=role or p.get('sslmode')!='verify-full':raise ValueError('Unexpected endpoint or identity')
+    if p.get('host')!=f'db.{PROJECT}.supabase.co' or p.get('dbname')!='postgres' or p.get('user')!=role or p.get('sslmode')!='verify-full' or p.get('hostaddr') or p.get('service') or p.get('port','5432')!='5432':raise ValueError('Unexpected endpoint or identity')
 
 
 def reconcile(conn,revisions):
