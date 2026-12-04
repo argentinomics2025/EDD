@@ -20,6 +20,11 @@ class ProductionTargetTests(unittest.TestCase):
         after=copy.deepcopy(before);after['migration_history'] += [n[:14] for n in MIGRATIONS]
         after['public_schema_acl']['entries'] += [{'grantee':r,'grantor':'postgres','privilege_type':'USAGE','is_grantable':False} for r in ('ec022_lector_aprobaciones','ec022_escritor_funcion')]
         self.assertFalse(compare(before,after)['independent_review'])
+        managed=copy.deepcopy(after)
+        managed['memberships'] += [['postgres',name,'supabase_admin',True,False,False] for name in ('ec022_escritor_funcion','ec022_ingestor','ec022_lector_aprobaciones','ec022_validador')]
+        self.assertEqual(compare(before,managed)['managed_memberships'],'managed_admin_grants')
+        managed['memberships'][-1][-1]=True
+        with self.assertRaises(ValueError):compare(before,managed)
         for field in ('ec021','memberships','migration_history'):
             changed=copy.deepcopy(after);changed[field]=[]
             with self.subTest(field=field),self.assertRaises(ValueError):compare(before,changed)

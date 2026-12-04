@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections import Counter
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 import psycopg
@@ -31,6 +32,19 @@ def digest_file(path):
     with Path(path).open('rb') as f:
         while chunk:=f.read(1024*1024):h.update(chunk)
     return h.hexdigest()
+
+
+def verify_managed_memberships(before,after):
+    """Allow only Supabase's four observed non-SET, non-INHERIT admin grants."""
+    if not isinstance(before,list) or not isinstance(after,list):raise ValueError('Membership inventory invalid')
+    canonical=lambda rows:Counter(json.dumps(row,sort_keys=True,separators=(',',':')) for row in rows)
+    old=canonical(before);new=canonical(after)
+    if old-new:raise ValueError('Preexisting memberships changed or removed')
+    added=new-old
+    allowed=canonical([['postgres',name,'supabase_admin',True,False,False] for name in
+        ('ec022_escritor_funcion','ec022_ingestor','ec022_lector_aprobaciones','ec022_validador')])
+    if added and added!=allowed:raise ValueError('Unexpected added memberships')
+    return 'managed_admin_grants' if added else 'unchanged'
 
 
 def recent(value,now,minutes):
@@ -112,8 +126,9 @@ def scoped_recovery_gate(inventory_path,a,now,rollback=False):
         raise ValueError('Shared state differs or report is not bound to inventory')
     after=report.get('shared_state_after')
     if not isinstance(after,dict) or set(after)!=set(state):raise ValueError('Post-migration inventory incomplete')
-    if any(after[k]!=state[k] for k in state if k not in ('migration_history','public_schema_acl')):
+    if any(after[k]!=state[k] for k in state if k not in ('migration_history','public_schema_acl','executor_memberships')):
         raise ValueError('Shared permissions or EC-021 definitions changed')
+    verify_managed_memberships(state['executor_memberships'],after['executor_memberships'])
     before_acl=state['public_schema_acl'];after_acl=after['public_schema_acl']
     if not isinstance(before_acl,dict) or set(before_acl)!={'owner','entries'} or not isinstance(after_acl,dict) or set(after_acl)!={'owner','entries'} or before_acl['owner']!=after_acl['owner']:
         raise ValueError('Public schema ACL inventory invalid')

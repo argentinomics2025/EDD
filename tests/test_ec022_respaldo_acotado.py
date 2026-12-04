@@ -72,6 +72,14 @@ class ScopedRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.gate()
         self.assertEqual(self.gate(rollback=True),self.att['inventory_sha256'])
 
+    def test_managed_membership_exception_is_exact(self):
+        rows=[['postgres',name,'supabase_admin',True,False,False] for name in ('ec022_escritor_funcion','ec022_ingestor','ec022_lector_aprobaciones','ec022_validador')]
+        self.report['shared_state_after']['executor_memberships']=self.inv['shared_state']['executor_memberships']+rows
+        self.write();self.assertEqual(self.gate(),self.att['inventory_sha256'])
+        self.report['shared_state_after']['executor_memberships'][-1][-1]=True
+        self.write()
+        with self.assertRaises(ValueError):self.gate()
+
     def test_only_two_bounded_public_grants_allowed(self):
         entries=self.report['shared_state_after']['public_schema_acl']['entries']
         entries[-1]['privilege_type']='CREATE';self.write()

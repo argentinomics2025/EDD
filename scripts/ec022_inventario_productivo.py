@@ -11,7 +11,7 @@ from datetime import datetime,timezone
 from pathlib import Path
 import psycopg
 from scripts.ec022_conexion import validate_target
-from scripts.ec022_ingesta_selectiva import PROJECT,MIGRATIONS
+from scripts.ec022_ingesta_selectiva import PROJECT,MIGRATIONS,verify_managed_memberships
 
 
 def target(dsn):
@@ -88,8 +88,9 @@ def compare(before,after):
         raise ValueError('Executor mismatch')
     if before.get('ec022_counts')!={'schemas':0,'relations':0,'functions':0,'roles':0}:
         raise ValueError('Preexisting EC-022 objects require full recovery')
-    if any(json.dumps(before.get(k),sort_keys=True)!=json.dumps(after.get(k),sort_keys=True) for k in ('ec021','memberships')):
+    if json.dumps(before.get('ec021'),sort_keys=True)!=json.dumps(after.get('ec021'),sort_keys=True):
         raise ValueError('EC-021 metadata or memberships changed')
+    membership_result=verify_managed_memberships(before.get('memberships'),after.get('memberships'))
     if after.get('migration_history')!=before.get('migration_history',[])+[name[:14] for name in MIGRATIONS]:
         raise ValueError('Migration history differs')
     old=before['public_schema_acl'];new=after['public_schema_acl']
@@ -101,7 +102,7 @@ def compare(before,after):
     if canonical(existing)!=canonical(old['entries']):raise ValueError('Existing public grants changed')
     if len(additions)!=2 or {x['grantee'] for x in additions}!=expected_roles or any(x['privilege_type']!='USAGE' or x['is_grantable'] is not False or x['grantor'] not in (old['owner'],'postgres') for x in additions):
         raise ValueError('Unexpected new public grants')
-    return {'ec021_metadata_unchanged':True,'memberships_restored':True,'public_acl_verified':True,'migration_history_verified':True,'independent_review':False}
+    return {'ec021_metadata_unchanged':True,'temporary_set_memberships_restored':True,'managed_memberships':membership_result,'public_acl_verified':True,'migration_history_verified':True,'independent_review':False}
 
 
 def main():
