@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 import psycopg
 from scripts.ec022_conexion import validate_target
-from scripts.ec022_ingesta_selectiva import PROJECT,backup_gate,guard
+from scripts.ec022_ingesta_selectiva import PROJECT,backup_gate,guard,batch_results
 from scripts.ec022_seleccion_productiva import validate
 
 VALIDATOR='ec022_publish_login'
@@ -54,21 +54,25 @@ def publish(conn,revisions,metrics_path,run_id,rollback=False):
             q.execute('select pg_database_size(current_database())');status=guard(metrics,q.fetchone()[0],rollback=rollback)
             if status['warning']:print('EC022_CAPACITY_WARNING',json.dumps(status),flush=True)
             q.execute('set local role ec022_validador')
-            for serie,period,huella,value,pub in revisions[start:start+100]:
-                # Same per-period advisory lock as the approval trigger, held
-                # until commit, prevents racing approval decisions.
-                q.execute("select pg_advisory_xact_lock(hashtextextended(%s || ':' || %s::date::text,0))",(serie,period))
-                q.execute('select valor,fecha_publicacion from ec022_privado.revisiones_v2 where serie=%s and periodo=%s and huella=%s',(serie,period,huella))
-                if q.fetchone()!=(value,pub):raise ValueError('Stored revision missing or contradictory')
-                q.execute('select accion,huella,motivo from ec022_privado.aprobaciones_v2 where serie=%s and periodo=%s order by evento desc limit 1',(serie,period));last=q.fetchone()
+            batch=revisions[start:start+100]
+            if len({(r[0],r[1]) for r in batch})!=len(batch):
+                raise ValueError('Multiple revisions for a period in publication batch')
+            batch_results(q,"select pg_advisory_xact_lock(hashtextextended(%s || ':' || %s::date::text,0))",[(s,p) for s,p,*_ in batch])
+            stored=batch_results(q,'select valor,fecha_publicacion from ec022_privado.revisiones_v2 where serie=%s and periodo=%s and huella=%s',[(s,p,h) for s,p,h,*_ in batch])
+            lasts=batch_results(q,'select accion,huella,motivo from ec022_privado.aprobaciones_v2 where serie=%s and periodo=%s order by evento desc limit 1',[(s,p) for s,p,*_ in batch])
+            events=[]
+            for (serie,period,huella,value,pub),actual,last in zip(batch,stored,lasts):
+                if actual!=(value,pub):raise ValueError('Stored revision missing or contradictory')
                 if rollback:
                     if last==('aprobar',huella,reason):
-                        q.execute("insert into ec022_privado.aprobaciones_v2(serie,periodo,huella,accion,motivo) values (%s,%s,null,'revocar',%s)",(serie,period,'EC022-rollback:'+run_id));stats['revoked']+=1
+                        events.append((serie,period,None,'revocar','EC022-rollback:'+run_id));stats['revoked']+=1
                     else:stats['no_change']+=1
                     continue
                 if last and last[0]=='aprobar' and last[1]==huella:stats['no_change']+=1;continue
                 if last and last[0]=='aprobar':raise ValueError('A different revision is already approved')
-                q.execute("insert into ec022_privado.aprobaciones_v2(serie,periodo,huella,accion,motivo) values (%s,%s,%s,'aprobar',%s)",(serie,period,huella,reason));stats['approved']+=1
+                events.append((serie,period,huella,'aprobar',reason));stats['approved']+=1
+            if events:q.executemany('insert into ec022_privado.aprobaciones_v2(serie,periodo,huella,accion,motivo) values (%s,%s,%s,%s,%s)',events)
+        if (start//100+1)%20==0:print('EC022_PUBLICATION_PROGRESS',json.dumps({'processed':min(start+100,len(revisions)),**stats}),flush=True)
     return stats
 
 
