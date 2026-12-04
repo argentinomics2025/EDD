@@ -34,8 +34,8 @@ def digest_file(path):
     return h.hexdigest()
 
 
-def verify_managed_memberships(before,after):
-    """Allow only Supabase's four observed non-SET, non-INHERIT admin grants."""
+def verify_managed_memberships(before,after,allow_logins=False):
+    """Allow the four observed grants, plus two LOGIN grants only when requested."""
     if not isinstance(before,list) or not isinstance(after,list):raise ValueError('Membership inventory invalid')
     canonical=lambda rows:Counter(json.dumps(row,sort_keys=True,separators=(',',':')) for row in rows)
     old=canonical(before);new=canonical(after)
@@ -43,7 +43,9 @@ def verify_managed_memberships(before,after):
     added=new-old
     allowed=canonical([['postgres',name,'supabase_admin',True,False,False] for name in
         ('ec022_escritor_funcion','ec022_ingestor','ec022_lector_aprobaciones','ec022_validador')])
-    if added and added!=allowed:raise ValueError('Unexpected added memberships')
+    login_grants=canonical([['postgres',name,'supabase_admin',True,False,False] for name in ('ec022_ingest_login','ec022_publish_login')])
+    if added and added!=allowed and not (allow_logins and added==allowed+login_grants):raise ValueError('Unexpected added memberships')
+    if added==allowed+login_grants:return 'managed_admin_grants_with_logins'
     return 'managed_admin_grants' if added else 'unchanged'
 
 

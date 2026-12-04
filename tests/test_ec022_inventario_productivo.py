@@ -25,6 +25,12 @@ class ProductionTargetTests(unittest.TestCase):
         self.assertEqual(compare(before,managed)['managed_memberships'],'managed_admin_grants')
         managed['memberships'][-1][-1]=True
         with self.assertRaises(ValueError):compare(before,managed)
+        managed['memberships'][-1][-1]=False
+        logins=[['postgres',name,'supabase_admin',True,False,False] for name in ('ec022_ingest_login','ec022_publish_login')]
+        managed['memberships'] += logins
+        self.assertEqual(compare(before,managed)['managed_memberships'],'managed_admin_grants_with_logins')
+        managed['memberships'][0]=['unexpected']
+        with self.assertRaises(ValueError):compare(before,managed)
         for field in ('ec021','memberships','migration_history'):
             changed=copy.deepcopy(after);changed[field]=[]
             with self.subTest(field=field),self.assertRaises(ValueError):compare(before,changed)

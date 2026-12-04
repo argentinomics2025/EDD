@@ -23,4 +23,14 @@ class ManagedMembershipTests(unittest.TestCase):
         for after in variants:
             with self.subTest(after=after),self.assertRaises(ValueError):verify_managed_memberships(BASE,after)
 
+    def test_post_provision_allows_only_both_observed_login_memberships(self):
+        logins=[['postgres',r,'supabase_admin',True,False,False] for r in ('ec022_ingest_login','ec022_publish_login')]
+        self.assertEqual(verify_managed_memberships(BASE,BASE+OBSERVED+logins,allow_logins=True),'managed_admin_grants_with_logins')
+        with self.assertRaises(ValueError):verify_managed_memberships(BASE,BASE+OBSERVED+logins)
+        with self.assertRaises(ValueError):verify_managed_memberships(BASE,BASE+OBSERVED+logins[:1],allow_logins=True)
+        for index,replacement in ((2,'postgres'),(3,False),(4,True),(5,True)):
+            changed=copy.deepcopy(logins);changed[0][index]=replacement
+            with self.subTest(index=index),self.assertRaises(ValueError):verify_managed_memberships(BASE,BASE+OBSERVED+changed,allow_logins=True)
+        with self.assertRaises(ValueError):verify_managed_memberships(BASE,BASE+OBSERVED+logins+[logins[0]],allow_logins=True)
+
 if __name__=='__main__':unittest.main()

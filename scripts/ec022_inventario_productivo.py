@@ -90,7 +90,7 @@ def compare(before,after):
         raise ValueError('Preexisting EC-022 objects require full recovery')
     if json.dumps(before.get('ec021'),sort_keys=True)!=json.dumps(after.get('ec021'),sort_keys=True):
         raise ValueError('EC-021 metadata or memberships changed')
-    membership_result=verify_managed_memberships(before.get('memberships'),after.get('memberships'))
+    membership_result=verify_managed_memberships(before.get('memberships'),after.get('memberships'),allow_logins=True)
     if after.get('migration_history')!=before.get('migration_history',[])+[name[:14] for name in MIGRATIONS]:
         raise ValueError('Migration history differs')
     old=before['public_schema_acl'];new=after['public_schema_acl']
