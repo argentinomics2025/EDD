@@ -35,6 +35,7 @@ def check_identity(conn):
           has_schema_privilege(session_user,'public','CREATE'),has_schema_privilege(session_user,'ec022_privado','CREATE'),
           exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
             where n.nspname not in ('pg_catalog','information_schema') and n.nspname not like 'pg_toast%' and n.nspname not like 'pg_temp_%' and c.relkind in ('r','p')
+              and has_schema_privilege(session_user,n.oid,'USAGE')
               and (has_table_privilege(session_user,c.oid,'INSERT') or has_table_privilege(session_user,c.oid,'UPDATE') or has_table_privilege(session_user,c.oid,'DELETE') or has_table_privilege(session_user,c.oid,'TRUNCATE')))
           from pg_roles r where r.rolname=session_user""")
         if q.fetchone()!=(VALIDATOR,True,False,False,False,False,True,False,False,False,False,False,False):raise PermissionError('Validator identity is not exclusive')
