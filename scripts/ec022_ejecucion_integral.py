@@ -14,7 +14,7 @@ from urllib.parse import urlencode,urlsplit
 from urllib.request import Request,urlopen
 import psycopg
 from scripts.ec022_conexion import validate_target
-from scripts.ec022_ingesta_selectiva import PROJECT,WRITER,backup_gate,check_identity as check_writer,run
+from scripts.ec022_ingesta_selectiva import PROJECT,WRITER,backup_gate,check_identity as check_writer,run,batch_results
 from scripts.ec022_publicacion_selectiva import VALIDATOR,check_identity as check_validator,publish,unique_revisions
 from scripts.ec022_catalogo import load_catalog
 from scripts.ec022_seleccion_productiva import COUNTS,validate
@@ -39,9 +39,11 @@ def target(dsn,role):
 def reconcile(conn,revisions):
     with conn.transaction(),conn.cursor() as q:
         q.execute('set local role ec022_validador')
-        for serie,period,huella,value,pub in revisions:
-            q.execute('select valor,fecha_publicacion from ec022_privado.revisiones_v2 where serie=%s and periodo=%s and huella=%s',(serie,period,huella))
-            if q.fetchone()!=(value,pub):raise ValueError('Stored revision does not match selection')
+        for start in range(0,len(revisions),100):
+            batch=revisions[start:start+100]
+            actual=batch_results(q,'select valor,fecha_publicacion from ec022_privado.revisiones_v2 where serie=%s and periodo=%s and huella=%s',[(s,p,h) for s,p,h,*_ in batch])
+            if actual!=[(v,pub) for _,_,_,v,pub in batch]:raise ValueError('Stored revision does not match selection')
+        print('EC022_RECONCILED',len(revisions),flush=True)
 
 
 def verify_rest(base,key,revisions):
@@ -90,7 +92,10 @@ def main():
                 try:print('EC022_ROLLBACK',json.dumps(publish(validator,revisions,a.capacity,a.run_id,True)),flush=True)
                 except Exception:print('EC022_ROLLBACK_INCOMPLETE: manual intervention required',flush=True)
                 raise
-    except Exception as e:raise SystemExit('Execution stopped; current transaction rolled back and earlier batches remain. '+type(e).__name__) from None
+    except Exception as e:
+        safe={'Measurement missing, future or stale','Capacity stop threshold reached','Capacity insufficient for safe rollback','Stored revision does not match selection','Stored revision missing or contradictory','A different revision is already approved','Unexpected writer result','Missing batch result','Unexpected extra batch result','Multiple revisions for a period in publication batch','Public REST mismatch','Excluded series is public'}
+        detail=str(e) if type(e) is ValueError and str(e) in safe else type(e).__name__
+        raise SystemExit('Execution stopped; current transaction rolled back and earlier batches remain. '+detail) from None
     print(json.dumps({'ingestion':ingested,'publication':approved,'rest_series_verified':len(COUNTS),'excluded_series_checked':len(EXCLUDED),'run_id':a.run_id}))
 
 
