@@ -190,6 +190,19 @@ def check_identity(conn):
         if actual!=expected:raise ValueError('Production catalog missing or mismatched')
 
 
+def batch_results(q,sql,params):
+    """One pipelined round trip per group, preserving input/result order."""
+    params=list(params)
+    if not params:return []
+    q.executemany(sql,params,returning=True)
+    result=[]
+    for i in range(len(params)):
+        result.append(q.fetchone())
+        if i+1<len(params) and not q.nextset():raise ValueError('Missing batch result')
+    if q.nextset():raise ValueError('Unexpected extra batch result')
+    return result
+
+
 def run(conn,rows,metrics_path):
     check_identity(conn);stats={'inserted':0,'no_change':0}
     for start in range(0,len(rows),100):
@@ -201,11 +214,10 @@ def run(conn,rows,metrics_path):
             status=guard(metrics,live)
             if status['warning']:print('EC022_CAPACITY_WARNING',json.dumps(status),flush=True)
             q.execute('set local role ec022_ingestor')
-            for row in rows[start:start+100]:
-                q.execute('select public.ec022_ingestar_compacto(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',row)
-                result=q.fetchone()[0]
-                if result not in stats:raise ValueError('Unexpected writer result')
-                stats[result]+=1
+            for result_row in batch_results(q,'select public.ec022_ingestar_compacto(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',rows[start:start+100]):
+                if result_row is None or result_row[0] not in stats:raise ValueError('Unexpected writer result')
+                stats[result_row[0]]+=1
+        if (start//100+1)%20==0:print('EC022_INGEST_PROGRESS',json.dumps({'processed':min(start+100,len(rows)),**stats}),flush=True)
     return stats
 
 
