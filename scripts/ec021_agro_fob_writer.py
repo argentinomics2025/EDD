@@ -10,7 +10,10 @@ import json
 import os
 from decimal import Decimal
 
-from scripts.ec021_agro_magyp_fob_reader import fetch_latest, AgroFOBError, CODES, SOURCE
+from scripts.ec021_agro_magyp_fob_reader import (
+    fetch_latest, fetch_official, parse_official, AgroFOBError, CODES, SOURCE
+)
+from zoneinfo import ZoneInfo
 
 ROLE = "ec021_agro_fob_writer"
 TABLE = "public.agro_fob_oficial"
@@ -40,10 +43,39 @@ def decide(batch: list[dict], existing: list[dict], last_db_date: str | None, of
     return "insert"
 
 
-def run(*, apply: bool = False, check_db: bool = False) -> dict:
+# Primera edición cargada en agro_fob_oficial; no se carga nada anterior (EC-028).
+BACKFILL_START = dt.date(2026, 11, 27)
+
+
+def backfill_date(text: str, *, today: dt.date | None = None) -> dt.date:
+    """Fecha explícita para completar ediciones faltantes, una por corrida y en orden."""
+    try:
+        day = dt.date.fromisoformat(text)
+    except ValueError:
+        raise AgroFOBError("Invalid backfill date, expected YYYY-MM-DD") from None
+    today = today or dt.datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+    if day.weekday() >= 5:
+        raise AgroFOBError("Official FOB is not published on weekends")
+    if day < BACKFILL_START or day > today:
+        raise AgroFOBError("Backfill date outside allowed range")
+    return day
+
+
+def fetch_report(date_text: str | None) -> dict:
+    if not date_text:
+        return fetch_latest()
+    day = backfill_date(date_text)
+    payload = fetch_official(day)
+    posts = payload.get("posts") if isinstance(payload, dict) else None
+    if not posts:
+        raise AgroFOBError("No official FOB publication for requested date")
+    return parse_official(payload, expected_date=day)
+
+
+def run(*, apply: bool = False, check_db: bool = False, date_text: str | None = None) -> dict:
     if apply and os.getenv("EC021_AGRO_FOB_WRITES_ENABLED") != "true":
         raise AgroFOBError("Production writer kill switch off")
-    report = fetch_latest()
+    report = fetch_report(date_text)
     if not (apply or check_db):
         return report
     dsn = os.getenv("EC021_AGRO_FOB_DB_DSN", "")
@@ -100,9 +132,11 @@ def main() -> int:
     choices.add_argument("--source-only",action="store_true")
     choices.add_argument("--check-db",action="store_true")
     choices.add_argument("--commit",action="store_true")
+    parser.add_argument("--date",help="YYYY-MM-DD: edición oficial puntual (carga de huecos, en orden)")
     args=parser.parse_args()
     try:
-        result=run(apply=args.commit,check_db=args.check_db)
+        result=(fetch_report(args.date) if args.source_only else
+                run(apply=args.commit,check_db=args.check_db,date_text=args.date))
     except AgroFOBError as exc:
         print(json.dumps({"status":"rejected","reason":str(exc),"applied":False}))
         return 1

@@ -22,6 +22,11 @@ on:
         description: 'Permitir inserción si la edición es realmente nueva'
         required: false
         default: false
+      fecha:
+        type: string
+        description: 'Opcional YYYY-MM-DD: edición puntual para cubrir huecos, de a una y en orden (EC-028)'
+        required: false
+        default: ''
 permissions:
   contents: read
   issues: write
@@ -66,7 +71,8 @@ jobs:
       - name: Validate role and idempotence with read-only session
         env:
           EC021_AGRO_FOB_DB_DSN: ${{ secrets.EC021_AGRO_FOB_DB_DSN }}
-        run: python -m scripts.ec021_agro_fob_writer --check-db
+          FECHA: ${{ inputs.fecha }}
+        run: python -m scripts.ec021_agro_fob_writer --check-db ${FECHA:+--date "$FECHA"}
   writer:
     needs: monitor
     if: >-
@@ -90,7 +96,8 @@ jobs:
         env:
           EC021_AGRO_FOB_DB_DSN: ${{ secrets.EC021_AGRO_FOB_DB_DSN }}
           EC021_AGRO_FOB_WRITES_ENABLED: ${{ vars.EC021_AGRO_FOB_WRITES_ENABLED }}
-        run: python -m scripts.ec021_agro_fob_writer --commit
+          FECHA: ${{ github.event_name == 'workflow_dispatch' && inputs.fecha || '' }}
+        run: python -m scripts.ec021_agro_fob_writer --commit ${FECHA:+--date "$FECHA"}
   alert:
     needs: [monitor,writer,auth_check]
     if: >-
