@@ -38,7 +38,7 @@ def validate_dsn(dsn):
 
 
 def plan(source, stored, summary, *, today=None):
-    """Verify immutable historical overlap and propose at most one new observation."""
+    """Verify immutable historical overlap and propose a bounded chronological batch of new observations."""
     if len(source) < 20 or len(stored) < 15:
         raise RiskSourceError("Insufficient risk-country observations")
     last_stored = max(stored)
@@ -53,15 +53,18 @@ def plan(source, stored, summary, *, today=None):
     if Decimal(str(summary)) != Decimal(str(stored[last_stored])):
         raise RiskSourceError("Headline differs from last stored observation")
     pending = sorted(d for d in source if d > last_stored)
-    if len(pending) > 1:
-        raise RiskSourceError("More than one new trading date: manual review")
+    if len(pending) > 7:
+        raise RiskSourceError("More than seven new trading dates: manual review")
     if not pending:
         return []
     today = today or datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
-    day = date.fromisoformat(pending[0])
-    if day > today or pending[0] < "2026-11-25" or (day - date.fromisoformat(last_stored)).days > 7:
-        raise RiskSourceError("Source date violates append-only guard")
-    return [{"fecha": pending[0], "valor": source[pending[0]]}]
+    previous = date.fromisoformat(last_stored)
+    for key in pending:
+        day = date.fromisoformat(key)
+        if day > today or key < "2026-11-25" or not 0 < (day - previous).days <= 7:
+            raise RiskSourceError("Source date violates append-only guard")
+        previous = day
+    return [{"fecha": key, "valor": source[key]} for key in pending]
 
 
 def public_rows(*, http=requests):
@@ -119,12 +122,13 @@ def write_in_transaction(source, conn):
         pending = plan(source,stored,row[0])
         if not pending:
             return {"status":"no_change","applied":False,"date":None}
-        observation = pending[0]
-        cur.execute("INSERT INTO public.historial_riesgo_pais(fecha,valor) VALUES(%s,%s) RETURNING fecha,valor",
-                    (observation["fecha"],Decimal(observation["valor"])))
-        inserted = cur.fetchone()
-        if not inserted or str(inserted[0]) != observation["fecha"] or int(inserted[1]) != observation["valor"]:
-            raise RiskSourceError("Risk historical insert verification failed")
+        for observation in pending:
+            cur.execute("INSERT INTO public.historial_riesgo_pais(fecha,valor) VALUES(%s,%s) RETURNING fecha,valor",
+                        (observation["fecha"],Decimal(observation["valor"])))
+            inserted = cur.fetchone()
+            if not inserted or str(inserted[0]) != observation["fecha"] or Decimal(str(inserted[1])) != Decimal(observation["valor"]):
+                raise RiskSourceError("Risk historical insert verification failed")
+        observation = pending[-1]
         cur.execute("""
           UPDATE public.economic_indicators
           SET sell_value=%s,last_updated=now()
@@ -134,7 +138,7 @@ def write_in_transaction(source, conn):
         updated=cur.fetchall()
         if len(updated)!=1 or Decimal(str(updated[0][0])) != Decimal(observation["valor"]):
             raise RiskSourceError("Risk headline update mismatch")
-        return {"status":"inserted","applied":True,"date":observation["fecha"],"value":observation["valor"]}
+        return {"status":"inserted","applied":True,"date":observation["fecha"],"value":observation["valor"],"inserted_count":len(pending)}
 
 
 def run(*, apply=False, http=requests, connect=None):

@@ -56,9 +56,21 @@ class PlanTests(unittest.TestCase):
     def test_headline_mismatch_rejected(self):
         with self.assertRaisesRegex(RiskSourceError,"Headline"):
             plan(series(21),series(20),700,today=date(2026,12,1))
-    def test_multiple_new_days_rejected(self):
-        with self.assertRaisesRegex(RiskSourceError,"More than one"):
-            plan(series(22),series(20),819,today=date(2026,12,1))
+    def test_multiple_new_days_accepted(self):
+        pending=plan(series(23),series(20),819,today=date(2026,12,1))
+        self.assertEqual([r["fecha"] for r in pending],["2026-11-25","2026-11-26","2026-11-27"])
+    def test_seven_accepted(self):
+        self.assertEqual(len(plan(series(27),series(20),819,today=date(2026,12,1))),7)
+    def test_eight_rejected(self):
+        with self.assertRaisesRegex(RiskSourceError,"More than seven"):
+            plan(series(28),series(20),819,today=date(2026,12,2))
+    def test_future_in_batch_rejected(self):
+        with self.assertRaisesRegex(RiskSourceError,"date"):
+            plan(series(23),series(20),819,today=date(2026,11,26))
+    def test_gap_inside_batch_rejected(self):
+        s={**series(21),"2026-12-03":900}
+        with self.assertRaisesRegex(RiskSourceError,"date"):
+            plan(s,series(20),819,today=date(2026,12,4))
     def test_future_day_rejected(self):
         with self.assertRaisesRegex(RiskSourceError,"date"):
             plan(series(21),series(20),819,today=date(2026,11,20))
@@ -86,6 +98,16 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(writes[0].startswith("INSERT INTO public.historial_riesgo_pais"))
         self.assertTrue(writes[1].startswith("UPDATE public.economic_indicators"))
         self.assertFalse(any("DELETE" in x for x in writes))
+    def test_batch_writes_chronologically_then_headline(self):
+        cursor=Cursor(series(20),819)
+        result=write_in_transaction(series(23),Conn(cursor))
+        self.assertEqual(result["inserted_count"],3)
+        self.assertEqual(result["date"],"2026-11-27")
+        inserts=[args for sql,args in cursor.queries if sql.strip().startswith("INSERT")]
+        self.assertEqual([a[0] for a in inserts],["2026-11-25","2026-11-26","2026-11-27"])
+        updates=[args for sql,args in cursor.queries if sql.strip().startswith("UPDATE")]
+        self.assertEqual(updates,[(822,819)])
+        self.assertEqual(plan(series(23),series(23),822,today=date(2026,12,1)),[])
     def test_no_op_idempotent(self):
         cursor=Cursor(series(30),829)
         result=write_in_transaction(series(30),Conn(cursor))
