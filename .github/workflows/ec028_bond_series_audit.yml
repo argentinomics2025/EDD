@@ -1,0 +1,28 @@
+name: "EC-028 | Auditoría de series de bonos (solo lectura)"
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/ec028_bond_series_audit.yml"
+      - "scripts/ec028_bond_series_audit.py"
+      - "tests/test_ec028_bond_series_audit.py"
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'argentinomics2025/EDD'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install 'requests>=2.31,<3'
+      - name: Tests sin red
+        run: python -m unittest discover -s tests -p 'test_ec028_bond_series_audit.py' -v
+      - name: Auditar series públicas (solo manual, sin credenciales ni escrituras)
+        if: github.event_name == 'workflow_dispatch'
+        run: python -m scripts.ec028_bond_series_audit | tee audit.json
