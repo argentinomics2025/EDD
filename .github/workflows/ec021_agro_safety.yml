@@ -4,7 +4,6 @@ on:
     branches: [main]
     paths:
       - scripts/actualizar_agro.py
-      - .github/workflows/robot_agro.yml
       - .github/workflows/ec021_agro_safety.yml
   workflow_dispatch:
 permissions:
@@ -25,11 +24,8 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           import subprocess, sys
-          w=Path('.github/workflows/robot_agro.yml').read_text()
           s=Path('scripts/actualizar_agro.py').read_text()
-          assert 'schedule:' not in w
-          assert 'SUPABASE_KEY' not in w
-          assert 'if: ' in w and 'false' in w
+          assert not Path('.github/workflows/robot_agro.yml').exists()
           assert 'EC021_AGRO_LEGACY_DISABLED' in s
           for x in ['.delete(', '.insert(', '1050.0', 'SUPABASE_KEY', 'query2.finance.yahoo.com']:
               assert x not in s, x

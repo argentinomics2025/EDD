@@ -21,7 +21,6 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/robot_bcra.yml"
       - "tests/test_ec021_bcra_cutover.py"
       - "scripts/ec021_bcra_safe_writer.py"
       - "tests/test_ec021_bcra_safe_writer.py"
