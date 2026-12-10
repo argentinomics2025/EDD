@@ -1,6 +1,8 @@
 import copy
 import unittest
-from scripts.ec021_agro_fob_writer import decide,AgroFOBError
+import datetime as dt
+import scripts.ec021_agro_fob_writer as writer
+from scripts.ec021_agro_fob_writer import decide,AgroFOBError,backfill_date
 from scripts.ec021_agro_magyp_fob_reader import SOURCE,CODES
 
 DATE="2026-11-27"
@@ -53,6 +55,35 @@ class FOBWriterDecisions(unittest.TestCase):
     def test_duplicate_identity_rejected(self):
         rows=copy.deepcopy(DATA);rows[1]["serie"]=rows[0]["serie"]
         self.fails(batch=rows,last="2026-11-26")
+
+
+
+class FOBBackfillDate(unittest.TestCase):
+    TODAY=dt.date(2026,12,10)
+    def test_valid_business_day(self):
+        self.assertEqual(backfill_date("2026-12-02",today=self.TODAY),dt.date(2026,12,2))
+    def test_rejects_weekend_future_old_and_garbage(self):
+        for value in ("2026-12-05","2026-12-11","2026-11-26","02/12/2026","2026-12-02; rm -rf /",""):
+            with self.assertRaises(AgroFOBError):
+                backfill_date(value,today=self.TODAY)
+    def test_ordered_backfill_passes_gap_guard(self):
+        last="2026-12-01"
+        for day in ("2026-12-02","2026-12-03","2026-12-04","2026-12-09","2026-12-10"):
+            batch=[dict(x,fecha=day) for x in DATA]
+            self.assertEqual(decide(batch,[],last,day),"insert")
+            last=day
+    def test_out_of_order_backfill_rejected(self):
+        batch=[dict(x,fecha="2026-12-02") for x in DATA]
+        with self.assertRaises(AgroFOBError):
+            decide(batch,[],"2026-12-03","2026-12-02")
+    def test_date_without_publication_rejected(self):
+        old=writer.fetch_official
+        writer.fetch_official=lambda day:{"posts":[]}
+        try:
+            with self.assertRaises(AgroFOBError):
+                writer.fetch_report("2026-12-08")
+        finally:
+            writer.fetch_official=old
 
 
 if __name__=="__main__": unittest.main()
