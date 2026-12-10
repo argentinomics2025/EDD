@@ -3,8 +3,6 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - .github/workflows/robot_dolar.yml
-      - .github/workflows/bot_ica_rubros.yml
       - .github/workflows/keepalive.yml
       - .github/workflows/ec021_legacy_guards.yml
       - scripts/bot_ica_rubros.py
@@ -28,18 +26,14 @@ jobs:
           python - <<'PY'
           import pathlib, yaml
           root=pathlib.Path('.github/workflows')
-          names=('robot_dolar.yml','bot_ica_rubros.yml','keepalive.yml')
+          names=('keepalive.yml',)
           data={n:(root/n).read_text() for n in names}
           for n,text in data.items():
               yaml.safe_load(text)
               assert 'SUPABASE_KEY' not in text
               assert 'contents: write' not in text
               assert 'git push' not in text.split('jobs:',1)[-1]
-          assert 'schedule:' not in data['robot_dolar.yml']
-          assert 'schedule:' not in data['bot_ica_rubros.yml']
-          assert ('if: ' + chr(36) + '{{ false }}') in data['robot_dolar.yml']
-          assert ('if: ' + chr(36) + '{{ false }}') in data['bot_ica_rubros.yml']
-          assert 'run: |' in data['robot_dolar.yml']
+          assert not (root/'robot_dolar.yml').exists() and not (root/'bot_ica_rubros.yml').exists()
           assert '--allow-empty' not in data['keepalive.yml']
           script=pathlib.Path('scripts/bot_ica_rubros.py').read_text()
           for token in ('SUPABASE_KEY','.delete(','.insert(','requests.get','create_client'):

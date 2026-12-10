@@ -4,16 +4,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NEW = ROOT / ".github/workflows/ec021_bcra_safe_writer.yml"
-OLD = ROOT / ".github/workflows/robot_bcra.yml"
 
 
 class TestBCRACutover(unittest.TestCase):
-    def test_old_robot_has_no_schedule_or_writer(self):
-        old = OLD.read_text(encoding="utf-8")
-        self.assertNotIn("  schedule:", old)
-        self.assertNotIn("SUPABASE_KEY", old)
-        self.assertNotIn("scripts/actualizar_bcra.py", old)
-        self.assertIn("if: " + "$" + "{{ false }}", old)
+    def test_old_robot_is_removed(self):
+        self.assertFalse((ROOT / ".github/workflows/robot_bcra.yml").exists())
 
     def test_new_writer_uses_only_dedicated_credential(self):
         new = NEW.read_text(encoding="utf-8")

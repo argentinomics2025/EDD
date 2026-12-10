@@ -9,7 +9,6 @@ on:
       - tests/test_ec021_energy_eia_reader.py
       - scripts/actualizar_energia.py
       - tests/test_ec021_energy*.py
-      - .github/workflows/robot_energia.yml
       - .github/workflows/ec021_energia_validation.yml
 permissions:
   contents: read
@@ -30,11 +29,8 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
-          w = Path(".github/workflows/robot_energia.yml").read_text()
           l = Path("scripts/actualizar_energia.py").read_text()
-          assert "schedule:" not in w, "legacy cron still enabled"
-          assert "SUPABASE_KEY" not in w
-          assert "disabled:" in w and "if:" in w and "false" in w
+          assert not Path(".github/workflows/robot_energia.yml").exists()
           assert "ENERGIA_LEGACY_DISABLED" in l
           assert ".delete(" not in l and ".insert(" not in l
           print("EC021_ENERGIA_LEGACY_FAIL_CLOSED_PASS")

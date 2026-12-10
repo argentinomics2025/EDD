@@ -13,13 +13,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ec021_dollar_safe_writer.yml'
-      - '.github/workflows/robot_dolar.yml'
       - 'tests/test_ec021_dollar_legacy_safety.py'
   push:
     branches: [main]
     paths:
       - ".github/workflows/ec021_dollar_safe_writer.yml"
-      - ".github/workflows/robot_dolar.yml"
   schedule:
     # Horario de Argentina: 11:00, 14:00 y 17:00, lunes a viernes.
     - cron: "0 14,17,20 * * 1-5"
