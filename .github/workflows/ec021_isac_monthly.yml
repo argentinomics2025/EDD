@@ -46,12 +46,19 @@ jobs:
         id: period
         env:
           RELEASE: ${{ inputs.release_month }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             month="2026-12"
           elif [ -n "$RELEASE" ]; then
             month="$RELEASE"
+          elif [ "$SCHEDULE" = "11 20 1-3 * *" ]; then
+            # Cron de comienzo de mes: siempre el mes anterior, aunque GitHub lo demore
+            # y arranque pasado el día 3 (mismo caso que COMEX el 06/12, EC-028).
+            month="$(date -u -d "$(date -u +%Y-%m-15) -1 month" +%Y-%m)"
+          elif [ "$SCHEDULE" = "11 20 9-24 * *" ]; then
+            month="$(date -u +%Y-%m)"
           elif [ "$(date -u +%d)" -le 3 ]; then
             month="$(date -u -d 'last month' +%Y-%m)"
           else

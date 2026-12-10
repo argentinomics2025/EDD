@@ -50,6 +50,37 @@ class TestISACMonthly(unittest.TestCase):
                                           ("fecha","indice")))
     def test_release_input_rejects_invalid_dates(self):
         with self.assertRaises(ValueError):source_report("2026-13")
+    def _http(self, last_index, last_inputs):
+        months=lambda last:[date(2024+(i)//12,i%12+1,1) for i in range(0,36) if date(2024+(i)//12,i%12+1,1)<=last]
+        idx=json.dumps({"data":[[d.isoformat(),100+i] for i,d in enumerate(months(last_index))]}).encode()
+        buf=io.StringIO()
+        columns=["indice_tiempo"]+[SOURCE_COLUMNS.get(f,"isac_"+f) for f in FIELDS]
+        w=csv.DictWriter(buf,fieldnames=columns); w.writeheader()
+        for i,d in enumerate(months(last_inputs)):
+            row={k:str(100+i) for k in columns[1:]}; row["indice_tiempo"]=d.isoformat(); w.writerow(row)
+        csv_bytes=buf.getvalue().encode()
+        class R:
+            def __init__(self,url,content): self.url,self.content,self.history=url,content,[]
+            def raise_for_status(self): pass
+        class H:
+            @staticmethod
+            def get(url,**kw):
+                return R(url,idx if "apis.datos.gob.ar" in url else csv_bytes)
+        return H
+    def test_one_source_one_month_behind_waits_inside_grace(self):
+        for lag in ((date(2026,9,1),date(2026,10,1)),(date(2026,10,1),date(2026,9,1))):
+            r=source_report("2026-12",http=self._http(*lag),today=date(2026,12,10))
+            self.assertEqual(r["status"],"awaiting_source_sync")
+            self.assertFalse(r["writes_to_supabase"])
+    def test_out_of_sync_fails_after_grace(self):
+        with self.assertRaises(ValueError):
+            source_report("2026-12",http=self._http(date(2026,9,1),date(2026,10,1)),today=date(2026,12,21))
+    def test_out_of_sync_by_more_than_one_month_fails(self):
+        with self.assertRaises(ValueError):
+            source_report("2026-12",http=self._http(date(2026,8,1),date(2026,10,1)),today=date(2026,12,10))
+    def test_both_sources_ready(self):
+        r=source_report("2026-12",http=self._http(date(2026,10,1),date(2026,10,1)),today=date(2026,12,10))
+        self.assertEqual(r["status"],"source_ready")
     def test_start_cutoff(self):
         self.assertEqual(START,date(2026,10,1))
 if __name__=="__main__":unittest.main()
