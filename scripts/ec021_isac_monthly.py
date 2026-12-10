@@ -90,14 +90,20 @@ def parse_inputs(content):
         raise ValueError("Missing inputs history")
     return out
 
-def source_report(release_month, *, http=requests):
+# Días del mes de publicación en que se tolera que una fuente oficial de datos.gob.ar
+# vaya un mes atrás de la otra (EC-028). Después vuelve a fallar para que la alerta
+# salga antes del cierre de la ventana del cron (día 24).
+SYNC_GRACE_LAST_DAY = 20
+
+def source_report(release_month, *, http=requests, today=None):
     if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])",release_month):
         raise ValueError("Invalid release month")
     target=target_month(release_month)
     index_bytes,index_sha=fetch(INDEX_URL,params={"ids":SERIES,"limit":500,"format":"json"},http=http)
     inputs_bytes,inputs_sha=fetch(INPUTS_URL,http=http)
     index,inputs=parse_index(index_bytes),parse_inputs(inputs_bytes)
-    if max(index)>date.today().replace(day=1) or max(inputs)>date.today().replace(day=1):
+    today=today or date.today()
+    if max(index)>today.replace(day=1) or max(inputs)>today.replace(day=1):
         raise ValueError("Future official source month")
     common={d for d in index if d in inputs}
     if not common:
@@ -109,6 +115,13 @@ def source_report(release_month, *, http=requests):
     missing=(target not in index,target not in inputs)
     if any(missing):
         if missing[0] != missing[1]:
+            lagging=max(index) if missing[0] else max(inputs)
+            in_window=today.strftime("%Y-%m")==release_month and today.day<=SYNC_GRACE_LAST_DAY
+            if lagging==month_before(target.strftime("%Y-%m")) and in_window:
+                return {"status":"awaiting_source_sync","period":target.isoformat(),
+                        "lagging_source":"activity" if missing[0] else "inputs",
+                        "last_activity":max(index).isoformat(),"last_inputs":max(inputs).isoformat(),
+                        "writes_to_supabase":False}
             raise ValueError("Official sources disagree on target month")
         if max(index)>=target or max(inputs)>=target:
             raise ValueError("Missing target inside available history")
@@ -287,7 +300,8 @@ def main():
     if not args.commit:
         print(json.dumps({"status":report["status"],"period":report["period"],
                           "writes_to_supabase":False,"activity_last":report.get("last_activity"),
-                          "inputs_last":report.get("last_inputs")},sort_keys=True))
+                          "inputs_last":report.get("last_inputs"),
+                          "lagging_source":report.get("lagging_source")},sort_keys=True))
         return
     if os.environ.get("EC021_ISAC_WRITES_ENABLED")!="true":
         raise PermissionError("ISAC writes disabled by kill switch")

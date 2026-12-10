@@ -19,6 +19,9 @@ HOST = "https://www.indec.gob.ar"
 PREFIX = HOST + "/ftp/cuadros/economia/ica_cuadros_"
 LIMIT = 20 * 1024 * 1024
 MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
+# Fechas de difusión del ICA según el calendario oficial del INDEC
+# (calendario_2sem2026.pdf). Se prueban primero; el resto de la ventana sigue igual.
+OFFICIAL_RELEASE_DAYS = {"2026-11": 19, "2026-12": 18}
 MONTHS = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
           "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre")
 
@@ -32,6 +35,9 @@ def candidates(release_month):
         raise ValueError("Invalid report release month")
     year, month = map(int, release_month.split("-"))
     days = (19, 18, 20, 21, 17, 22, 23, 16, 24, 25, 26)
+    official = OFFICIAL_RELEASE_DAYS.get(release_month)
+    if official is not None:
+        days = (official,) + tuple(d for d in days if d != official)
     return [f"{PREFIX}{day:02d}_{month:02d}_{year % 100:02d}.xls" for day in days]
 
 def download(url, opener=None):
@@ -49,8 +55,12 @@ def download(url, opener=None):
         if ex.code == 404:
             return None
         raise
-    if not body or len(body) > LIMIT or not body.startswith(MAGIC):
+    if not body or len(body) > LIMIT:
         raise ValueError("Invalid or oversized official XLS")
+    if not body.startswith(MAGIC):
+        # INDEC responde 200 con una página HTML cuando el archivo todavía no existe.
+        # No se parsea nada: se trata como "no publicado" y se sigue con la próxima fecha.
+        return None
     return body
 
 def read_values(body, expected_period):
