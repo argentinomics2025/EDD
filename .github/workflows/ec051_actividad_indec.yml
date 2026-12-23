@@ -1,0 +1,96 @@
+name: EC-051 Actividad — EMAE y PBI del INDEC
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/ec051_actividad_indec.py
+      - tests/test_ec051_actividad_indec.py
+      - docs/ec051/**
+      - .github/workflows/ec051_actividad_indec.yml
+  schedule:
+    # El INDEC publica a las 16. Tres intentos por día hábil: 16:20, 17:20 y 19:20 de Buenos Aires.
+    - cron: '20 19,20,22 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      modo:
+        type: choice
+        description: 'Comparar con la base sin escribir, o guardar lo que falta'
+        options: [comparar, guardar]
+        default: comparar
+permissions:
+  contents: read
+concurrency:
+  group: ec051-actividad-indec
+  cancel-in-progress: false
+jobs:
+  fuente:
+    # En los pull requests: pruebas y lectura real de la fuente, sin claves ni base.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check 'xlrd==2.0.2'
+      - name: Pruebas sin conexión
+        run: python -m unittest tests.test_ec051_actividad_indec -v
+      - name: Leer la fuente sin escribir
+        run: python -m scripts.ec051_actividad_indec --source-only
+  comparar:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.modo == 'comparar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ec021-agro-fob-writer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check 'psycopg[binary]==3.2.9' 'xlrd==2.0.2'
+      - name: Comparar con la base sin escribir
+        env:
+          EC021_AGRO_FOB_DB_DSN: ${{ secrets.EC021_AGRO_FOB_DB_DSN }}
+        run: python -m scripts.ec051_actividad_indec --check-db
+  guardar:
+    # Apagado hasta que la variable EC051_ACTIVIDAD_WRITES_ENABLED valga 'true'.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.EC051_ACTIVIDAD_WRITES_ENABLED == 'true' &&
+      (github.event_name == 'schedule' ||
+        (github.event_name == 'workflow_dispatch' && inputs.modo == 'guardar'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ec021-agro-fob-writer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check 'psycopg[binary]==3.2.9' 'xlrd==2.0.2'
+      - name: Guardar los datos nuevos o corregidos
+        env:
+          EC021_AGRO_FOB_DB_DSN: ${{ secrets.EC021_AGRO_FOB_DB_DSN }}
+          EC051_ACTIVIDAD_WRITES_ENABLED: ${{ vars.EC051_ACTIVIDAD_WRITES_ENABLED }}
+        run: python -m scripts.ec051_actividad_indec --commit
+  avisar:
+    needs: [comparar, guardar]
+    if: always() && github.ref == 'refs/heads/main' && (needs.guardar.result == 'failure' || needs.comparar.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh issue comment 70 -R "$REPO" --body "EC-051 Actividad: el robot del INDEC necesita revisión. Ningún dato guardado se pisa. Ver https://github.com/$REPO/actions/runs/$RUN_ID"
