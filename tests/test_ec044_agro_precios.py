@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
 from scripts import ec044_agro_precios as robot
 from scripts.ec044_agro_precios import AgroError, GRANOS, build_row, fetch_fob, parse_fas, parse_fob, plan
@@ -74,6 +75,13 @@ class Lectura(unittest.TestCase):
         self.assertIn("posts", fetch_fob(D22, get=lambda url: next(answers), wait=lambda s: None))
         with self.assertRaises(AgroError):
             fetch_fob(D22, get=lambda url: "Error: Too Many Requests", wait=lambda s: None)
+
+    def test_reintenta_fallas_pasajeras_y_no_los_rechazos(self):
+        for code, attempts in ((503, 3), (403, 1)):
+            opener = mock.Mock(side_effect=lambda *a, **k: (_ for _ in ()).throw(HTTPError("x", code, "", {}, None)))
+            with self.assertRaisesRegex(AgroError, f"dinem.magyp.gob.ar respondió {code}"):
+                robot.fetch(robot.FAS_URL, opener=opener, wait=lambda s: None)
+            self.assertEqual(opener.call_count, attempts)
 
 
 class Decision(unittest.TestCase):

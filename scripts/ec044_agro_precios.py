@@ -55,18 +55,24 @@ class AgroError(ValueError):
 
 
 # ── Lectura ────────────────────────────────────────────────────────
-def fetch(url: str) -> str:
+def fetch(url: str, *, opener: Callable = urlopen, wait: Callable[[float], None] = time.sleep) -> str:
+    """Reintenta las fallas pasajeras (5xx o sin respuesta). Un rechazo del sitio (4xx) no se insiste."""
     request = Request(url, headers={"User-Agent": "EconomiaCriolla-EC044/1.0"})
     host = urlparse(url).hostname
-    try:
-        with urlopen(request, timeout=20) as response:
-            if urlparse(response.url).hostname not in HOSTS:
-                raise AgroError("La fuente redirige a otro sitio")
-            raw = response.read(MAX_BYTES + 1)
-    except HTTPError as error:
-        raise AgroError(f"{host} respondió {error.code}") from None
-    except OSError as error:
-        raise AgroError(f"{host} no responde ({type(error).__name__})") from None
+    for pause in (5, 20, None):
+        try:
+            with opener(request, timeout=20) as response:
+                if urlparse(response.url).hostname not in HOSTS:
+                    raise AgroError("La fuente redirige a otro sitio")
+                raw = response.read(MAX_BYTES + 1)
+            break
+        except HTTPError as error:
+            if error.code < 500 or pause is None:
+                raise AgroError(f"{host} respondió {error.code}") from None
+        except OSError as error:
+            if pause is None:
+                raise AgroError(f"{host} no responde ({type(error).__name__})") from None
+        wait(pause)
     if len(raw) > MAX_BYTES:
         raise AgroError("Respuesta demasiado grande")
     return raw.decode("utf-8-sig")
