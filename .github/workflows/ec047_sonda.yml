@@ -11,14 +11,15 @@ jobs:
     steps:
       - name: Leer sin guardar
         run: |
+          set +e
           A="User-Agent: EconomiaCriolla-EC047/1.0"
           for h in "http://datos.energia.gob.ar" "https://datos.energia.gob.ar" "http://datos.gob.ar" "https://datos.gob.ar"; do
             for id in precios-en-surtidor energia-precios-surtidor---resolucion-3142016; do
-              echo "== $h $id"; curl -sSL -m 25 -H "$A" -o p.json -w '%{http_code} %{size_download}\n' "$h/api/3/action/package_show?id=$id" || true
+              echo "== $h $id"; curl -sSL -m 15 -H "$A" -o p.json -w '%{http_code} %{size_download}\n' "$h/api/3/action/package_show?id=$id" || true
               python3 -c 'import json;d=json.load(open("p.json"))["result"];print(d.get("license_title"),d.get("license_id"),d.get("metadata_modified"));[print(r["name"],r.get("url"),r.get("last_modified")) for r in d["resources"]]' 2>/dev/null || head -c 200 p.json
             done
           done
-          curl -sSI -m 25 -H "$A" https://www.argentina.gob.ar/sites/default/files/sescoweb_produccion_01.zip | head -12 || true
+          curl -sSI -m 15 -H "$A" https://www.argentina.gob.ar/sites/default/files/sescoweb_produccion_01.zip | head -12 || true
           U=$(python3 -c 'print("http://datos.energia.gob.ar/dataset/1c181390-5045-475e-94dc-410429be4b17/resource/80ac25de-a44a-4445-9215-090cf55cfda5/download/precios-en-surtidor-resolucin-3142016.csv")')
           curl -sSL -m 90 -H "$A" -o s.csv -w '%{http_code} %{size_download}\n' "$U" || true
           head -c 900 s.csv; echo; python3 - <<'P' || true
