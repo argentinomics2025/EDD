@@ -19,8 +19,9 @@ on:
     paths:
       - ".github/workflows/ec021_dollar_safe_writer.yml"
   schedule:
-    # Horario de Argentina: 11:00, 14:00 y 17:00, lunes a viernes.
-    - cron: "0 14,17,20 * * 1-5"
+    # EC-042: cada 30 minutos de 10 a 18 (Argentina), lunes a viernes. GitHub saltea y atrasa
+    # tareas, sobre todo en punto: más intentos, y fuera del minuto 0, evitan perder un día.
+    - cron: "7,37 13-20 * * 1-5"
 permissions:
   contents: read
 concurrency:
