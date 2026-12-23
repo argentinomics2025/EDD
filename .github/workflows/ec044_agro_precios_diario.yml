@@ -1,0 +1,94 @@
+name: EC-044 Agro — precio diario de los granos
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/ec044_agro_precios.py
+      - tests/test_ec044_agro_precios.py
+      - docs/ec044/**
+      - .github/workflows/ec044_agro_precios_diario.yml
+  schedule:
+    - cron: '47 22 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      modo:
+        type: choice
+        description: 'Comparar con la base sin escribir, o guardar lo que falta'
+        options: [comparar, guardar]
+        default: comparar
+permissions:
+  contents: read
+concurrency:
+  group: ec044-agro-precios
+  cancel-in-progress: false
+jobs:
+  fuente:
+    # En los pull requests: pruebas y lectura real de las fuentes, sin claves ni base.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pruebas sin conexión
+        run: python -m unittest tests.test_ec044_agro_precios -v
+      - name: Leer las fuentes sin escribir
+        run: python -m scripts.ec044_agro_precios --source-only
+  comparar:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.modo == 'comparar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: ec021-agro-fob-writer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check 'psycopg[binary]==3.2.9'
+      - name: Comparar con la base sin escribir
+        env:
+          EC021_AGRO_FOB_DB_DSN: ${{ secrets.EC021_AGRO_FOB_DB_DSN }}
+        run: python -m scripts.ec044_agro_precios --check-db
+  guardar:
+    # Apagado hasta que la variable EC044_AGRO_PRECIOS_WRITES_ENABLED valga 'true'.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.EC044_AGRO_PRECIOS_WRITES_ENABLED == 'true' &&
+      (github.event_name == 'schedule' ||
+        (github.event_name == 'workflow_dispatch' && inputs.modo == 'guardar'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: ec021-agro-fob-writer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check 'psycopg[binary]==3.2.9'
+      - name: Guardar los días que faltan
+        env:
+          EC021_AGRO_FOB_DB_DSN: ${{ secrets.EC021_AGRO_FOB_DB_DSN }}
+          EC044_AGRO_PRECIOS_WRITES_ENABLED: ${{ vars.EC044_AGRO_PRECIOS_WRITES_ENABLED }}
+        run: python -m scripts.ec044_agro_precios --commit
+  avisar:
+    needs: [comparar, guardar]
+    if: always() && github.ref == 'refs/heads/main' && (needs.guardar.result == 'failure' || needs.comparar.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh issue comment 70 -R "$REPO" --body "EC-044 Agro: el robot de precios diarios necesita revisión. Los días correctos se guardan igual y ningún precio guardado se pisa. Ver https://github.com/$REPO/actions/runs/$RUN_ID"
