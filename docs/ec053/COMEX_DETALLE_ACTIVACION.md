@@ -4,10 +4,10 @@ Carga cada mes los socios comerciales (cuadro 25) y los rubros con subrubros (cu
 
 ## Pasos manuales (Supabase y GitHub)
 
-1. **Crear las tablas y permisos** en el SQL Editor de `argentinomics-db` (archivo `EC-053_crear_tablas.sql`). Es solo creación, no toca datos existentes.
-2. **Credencial:** el robot reutiliza el rol `ec021_comex_writer` y el secreto `EC021_COMEX_DB_DSN`. Si EC-021 todavía no está activado, hay que hacer primero sus pasos 1 y 2 (`COMEX_MONTHLY_ACTIVATION_20261126.md`).
-3. **Interruptor:** crear la variable de repositorio `EC053_COMEX_DETAIL_WRITES_ENABLED=true`.
-4. **Prueba:** ejecutar el workflow `EC-053 COMEX detalle` desde `main` con `release_month=2026-12` y `apply=true`. Esperado la primera vez con noviembre: `inserted`; la segunda: `no_change`.
+1. **Correr un solo SQL** en el SQL Editor de `argentinomics-db`: `EC-053_comercio_sql_completo.sql`. Crea las dos tablas nuevas y da al rol compartido `ec021_agro_fob_writer` solo SELECT e INSERT (también para que EC-021 cargue el total mensual). No modifica ni borra datos. Incluye la reversión al final.
+2. **Credencial:** no hay ninguna nueva. EC-053 y EC-021 usan el rol `ec021_agro_fob_writer` y el secreto `EC021_AGRO_FOB_DB_DSN`, el mismo que ya usan Agro, Energía y Actividad.
+3. **Interruptores:** crear las variables de repositorio `EC021_COMEX_WRITES_ENABLED=true` (total mensual) y `EC053_COMEX_DETAIL_WRITES_ENABLED=true` (socios y rubros).
+4. **Prueba:** primero EC-021 (`release_month=2026-12`, `apply=true`; esperado `no_change`), luego ejecutar el workflow `EC-053 COMEX detalle` desde `main` con `release_month=2026-12` y `apply=true`. Esperado la primera vez con noviembre: `inserted`; la segunda: `no_change`.
 5. **Apagar:** poner la variable en `false`. El monitor sigue leyendo sin credenciales.
 
 ## Qué valida antes de escribir

@@ -73,7 +73,7 @@ jobs:
       - name: Cargar solo el mes nuevo
         env:
           EC053_COMEX_DETAIL_WRITES_ENABLED: ${{ vars.EC053_COMEX_DETAIL_WRITES_ENABLED }}
-          EC021_COMEX_DB_DSN: ${{ secrets.EC021_COMEX_DB_DSN }}
+          EC021_AGRO_FOB_DB_DSN: ${{ secrets.EC021_AGRO_FOB_DB_DSN }}
           INPUT_RELEASE_MONTH: ${{ inputs.release_month }}
         run: |
           set -euo pipefail
