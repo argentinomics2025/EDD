@@ -5,7 +5,7 @@ Complementa a EC-021 (que carga el total mensual). Este script:
   * valida cada cuadro contra su propio total y contra el título del mes,
   * por defecto NO toca la base: imprime lo que cargaría;
   * solo escribe con --commit, el interruptor EC053_COMEX_DETAIL_WRITES_ENABLED=true
-    y la credencial exclusiva del rol ec021_comex_writer. Solo INSERT: un mes que ya
+    y la credencial exclusiva del rol compartido ec021_agro_fob_writer. Solo INSERT: un mes que ya
     existe se compara y, si difiere, falla sin modificar nada.
 """
 import argparse
@@ -20,7 +20,7 @@ import xlrd
 
 from ec021_comex_latest_link import MONTHS, candidates, download
 
-WRITER_ROLE = "ec021_comex_writer"
+WRITER_ROLE = "ec021_agro_fob_writer"  # rol compartido con Agro, Energía y Actividad
 TOLERANCE = Decimal("0.001")
 
 SOCIOS_BLOCKS = {"expo": (0, 1, 2), "impo": (5, 6, 7), "saldo": (10, 11, None)}
@@ -170,7 +170,7 @@ def insert_only(detail, dsn):
                 cur.execute("SELECT current_user")
                 actor = cur.fetchone()[0]
                 if actor != WRITER_ROLE:
-                    raise PermissionError("Must connect as the dedicated COMEX INSERT-only role")
+                    raise PermissionError("Must connect as the shared INSERT-only writer role")
                 cur.execute("SELECT pg_advisory_xact_lock(2026,1053)")
                 cur.execute("SELECT exportaciones_usd_millions, importaciones_usd_millions FROM public.datos_comex WHERE fecha=%s", (period,))
                 total = cur.fetchone()
@@ -222,7 +222,7 @@ def main():
                           "socios": len(detail["socios"]), "rubros": len(detail["rubros"]),
                           "writes_to_supabase": False, "detail": plain(detail)}, ensure_ascii=False, sort_keys=True))
         return
-    dsn = os.environ.get("EC021_COMEX_DB_DSN")
+    dsn = os.environ.get("EC021_AGRO_FOB_DB_DSN")
     if not dsn:
         raise PermissionError("Dedicated COMEX credential missing")
     print(json.dumps(insert_only(detail, dsn), sort_keys=True))

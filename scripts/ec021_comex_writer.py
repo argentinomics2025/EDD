@@ -20,7 +20,7 @@ COLUMNS = (
     "impo_vehiculos"
 )
 AMOUNT_COLS = COLUMNS[1:]
-WRITER_ROLE = "ec021_comex_writer"
+WRITER_ROLE = "ec021_agro_fob_writer"  # rol compartido con Agro, Energía y Actividad
 
 def prev_month(period):
     first=date.fromisoformat(period)
@@ -66,7 +66,7 @@ def insert_only(document, dsn):
                 cur.execute("SELECT current_user")
                 actor=cur.fetchone()[0]
                 if actor != WRITER_ROLE:
-                    raise PermissionError("Must connect as dedicated EC021 COMEX INSERT-only role")
+                    raise PermissionError("Must connect as shared INSERT-only writer role (ec021_agro_fob_writer)")
                 cur.execute("SELECT pg_advisory_xact_lock(2026,1021)")
                 cur.execute("SELECT "+",".join(COLUMNS)+" FROM public.datos_comex WHERE fecha=%s", (period,))
                 record=cur.fetchone()
@@ -123,9 +123,9 @@ def main():
         return
     if os.environ.get("EC021_COMEX_WRITES_ENABLED")!="true":
         raise PermissionError("EC021 COMEX writer disabled by kill switch")
-    dsn=os.environ.get("EC021_COMEX_DB_DSN")
+    dsn=os.environ.get("EC021_AGRO_FOB_DB_DSN")
     if not dsn:
-        raise PermissionError("Dedicated EC021_COMEX_DB_DSN missing")
+        raise PermissionError("Shared EC021_AGRO_FOB_DB_DSN missing")
     result=insert_only(report,dsn)
     print(json.dumps(result,sort_keys=True))
 
