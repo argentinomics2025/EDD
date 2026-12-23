@@ -17,6 +17,7 @@ import os
 import re
 import time
 from typing import Callable
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -56,10 +57,16 @@ class AgroError(ValueError):
 # ── Lectura ────────────────────────────────────────────────────────
 def fetch(url: str) -> str:
     request = Request(url, headers={"User-Agent": "EconomiaCriolla-EC044/1.0"})
-    with urlopen(request, timeout=20) as response:
-        if urlparse(response.url).hostname not in HOSTS:
-            raise AgroError("La fuente redirige a otro sitio")
-        raw = response.read(MAX_BYTES + 1)
+    host = urlparse(url).hostname
+    try:
+        with urlopen(request, timeout=20) as response:
+            if urlparse(response.url).hostname not in HOSTS:
+                raise AgroError("La fuente redirige a otro sitio")
+            raw = response.read(MAX_BYTES + 1)
+    except HTTPError as error:
+        raise AgroError(f"{host} respondió {error.code}") from None
+    except OSError as error:
+        raise AgroError(f"{host} no responde ({type(error).__name__})") from None
     if len(raw) > MAX_BYTES:
         raise AgroError("Respuesta demasiado grande")
     return raw.decode("utf-8-sig")
