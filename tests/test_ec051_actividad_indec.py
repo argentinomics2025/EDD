@@ -69,8 +69,8 @@ class Lectura(unittest.TestCase):
             read_gdp_sa(b"")
 
     def test_valida_series_completas(self):
-        good = {n: {p: 100.123 for p in periods("emae", "2026-10")} for n in ("emae", "emae_sa")}
-        self.assertEqual(validate("emae", good, PUBLISHED)["emae"]["2026-10"], 100.12)
+        good = {n: {p: 100.12345 for p in periods("emae", "2026-10")} for n in ("emae", "emae_sa")}
+        self.assertEqual(validate("emae", good, PUBLISHED)["emae"]["2026-10"], 100.1235)
 
         def broken(change, published=PUBLISHED):
             data = {n: dict(v) for n, v in good.items()}

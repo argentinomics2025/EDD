@@ -223,7 +223,7 @@ def validate(group: str, series: Series, published: dt.date) -> Series:
             raise ActividadError(f"{name} tiene períodos de más o de menos")
         if any(not 1 <= v <= 10_000_000 for v in values.values()):
             raise ActividadError(f"{name} tiene un valor imposible")
-    return {name: {p: round(v, 2) for p, v in values.items()} for name, values in series.items()}
+    return {name: {p: round(v, 4) for p, v in values.items()} for name, values in series.items()}
 
 
 def read_source(today: dt.date) -> dict[str, tuple[dt.date, Series]]:
@@ -263,7 +263,7 @@ def plan(source: dict[str, tuple[dt.date, Series]], existing: dict[tuple[str, st
             for period, value in values.items():
                 old = existing.get((name, period))
                 if old:
-                    if abs(old[1] - value) < 0.005:
+                    if abs(old[1] - value) < 0.00005:
                         continue
                     if old[0] >= published:
                         problem = f"{group}: {name} de {period} cambió sin una fecha de publicación nueva; no se guarda"

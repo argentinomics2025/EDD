@@ -7,7 +7,7 @@ create table public.actividad_oficial (
   serie text not null check (serie ~ '^(emae(_sa|_[a-o])?|(pbi|consumo|publico|inversion|exportaciones|importaciones)(_sa)?)$'),
   periodo date not null check (extract(day from periodo) = 1),
   publicado date not null check (publicado > periodo),
-  valor numeric(14,2) not null check (valor > 0),
+  valor numeric(14,4) not null check (valor > 0),
   cargado_en timestamptz not null default now(),
   primary key (serie, periodo, publicado)
 );
