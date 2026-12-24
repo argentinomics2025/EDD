@@ -17,10 +17,7 @@ from urllib.parse import urlparse
 import requests
 
 from scripts.ec021_construction_isac_readonly_audit import SOURCE as INDEX_URL, SERIES
-from scripts.ec021_isac_indec_xls import (
-    ACTIVITY_SERIES as INDEC_ACTIVITY_SERIES, INPUTS_SERIES as INDEC_INPUTS_SERIES,
-    canonical_sha, fetch_xls, parse_xls
-)
+from scripts.ec021_isac_indec_xls import canonical_sha, fetch_xls, parse_xls
 from scripts.ec021_isac_inputs_readonly_audit import (
     SOURCE as INPUTS_URL, FIELDS, SOURCE_COLUMNS, DB, DB_INPUTS, KEY
 )
@@ -122,7 +119,7 @@ def load_official(target, *, http, today):
         ix,inp,url=indec
         sha=canonical_sha(ix,inp,target)
         return ix,inp,{"name":"indec","index_sha":sha,"inputs_sha":sha,"index_url":url,
-                       "index_series":INDEC_ACTIVITY_SERIES,"inputs_url":url}
+                       "index_series":SERIES,"inputs_url":url}
     try:
         index_bytes,index_sha=fetch(INDEX_URL,params={"ids":SERIES,"limit":500,"format":"json"},http=http)
         inputs_bytes,inputs_sha=fetch(INPUTS_URL,http=http)
@@ -135,7 +132,7 @@ def load_official(target, *, http, today):
         ix,inp,url=indec
         sha=canonical_sha(ix,inp,target)
         return ix,inp,{"name":"indec","index_sha":sha,"inputs_sha":sha,"index_url":url,
-                       "index_series":INDEC_ACTIVITY_SERIES,"inputs_url":url}
+                       "index_series":SERIES,"inputs_url":url}
 
 def source_report(release_month, *, http=requests, today=None):
     if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])",release_month):
