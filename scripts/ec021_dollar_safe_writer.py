@@ -21,6 +21,16 @@ TICKERS = {
 }
 AR = ZoneInfo("America/Argentina/Buenos_Aires")
 
+# EC-084: mismas reglas que lib/dolar-model.mjs del sitio. Si cambia una, cambia la otra.
+# Dólares de mercado: con pocas órdenes las puntas se abren y el precio deja de servir.
+MARKET = {"dolar-mep", "dolar-ccl", "dolar-cripto", "dolar-blue"}
+MAX_SPREAD_MARKET = Decimal("0.08")  # lo normal en 2026: hasta 3,6%
+# Oficial, tarjeta y mayorista: en diciembre de 2023 la diferencia real llegó a 30%.
+MAX_SPREAD_OFFICIAL = Decimal("0.35")
+JUMP = Decimal("0.10")
+JUMP_WINDOW = timedelta(hours=24)
+CLOSE_WINDOW = timedelta(days=5)
+
 
 def parse_amount(raw, *, optional=False):
     if raw is None and optional:
@@ -85,6 +95,64 @@ def collect():
     if len(response.content) > 300000:
         raise ValueError("Source payload exceeds size limit")
     return validate(response.json())
+
+
+def is_wide(ticker, buy, sell):
+    if not buy or not sell:
+        return False
+    limit = MAX_SPREAD_MARKET if ticker in MARKET else MAX_SPREAD_OFFICIAL
+    return Decimal(sell) / Decimal(buy) - 1 > limit
+
+
+def split_suspicious(quotes, board, history):
+    """EC-084: set aside a quote that looks like a source error, never the others.
+
+    A quote is suspicious if its buy/sell gap is abnormal, or if a market dollar
+    jumps 10% or more within a day. It is accepted anyway when another dollar with
+    a normal gap moved the same way by at least a third: that is a real move.
+    An isolated jump with a normal gap is only held for 24 hours.
+    """
+    if set(board) != set(quotes):
+        raise ValueError("Board lacks required canonical tickers")
+
+    def saved(ticker):
+        buy, sell, updated = board[ticker]
+        if not sell or updated is None or is_wide(ticker, buy, sell):
+            return None
+        return Decimal(sell), updated.astimezone(timezone.utc)
+
+    def moves(ticker):
+        quote = quotes[ticker]
+        day = quote["day"]
+        closes = [(d, row[1]) for (t, d), row in history.items()
+                  if t == ticker and day - CLOSE_WINDOW <= d < day and row[1]]
+        references = [Decimal(max(closes)[1])] if closes else []
+        if saved(ticker):
+            references.append(saved(ticker)[0])
+        return [quote["sell"] / value - 1 for value in references]
+
+    def confirmed(ticker):
+        return any(
+            abs(own) >= JUMP and other / own >= Decimal(1) / 3
+            for own in moves(ticker)
+            for peer, quote in quotes.items()
+            if peer != ticker and not is_wide(peer, quote["buy"], quote["sell"])
+            for other in moves(peer)
+        )
+
+    held = {}
+    for ticker, quote in quotes.items():
+        reason = None
+        reference = saved(ticker)
+        if is_wide(ticker, quote["buy"], quote["sell"]):
+            reason = "spread"
+        elif (ticker in MARKET and reference
+              and quote["updated"] - reference[1] <= JUMP_WINDOW
+              and abs(quote["sell"] / reference[0] - 1) >= JUMP):
+            reason = "isolated_jump"
+        if reason and not confirmed(ticker):
+            held[ticker] = reason
+    return {t: q for t, q in quotes.items() if t not in held}, held
 
 
 def plan(quotes, board, history, today):
@@ -154,14 +222,20 @@ def run(*, check_db=False, apply=False):
             cur.execute(
                 "SELECT ticker,fecha,precio_compra,precio_venta "
                 "FROM public.historial_cotizaciones "
-                "WHERE ticker=ANY(%s) AND fecha=ANY(%s)",
-                (list(quotes), days),
+                "WHERE ticker=ANY(%s) AND fecha BETWEEN %s AND %s",
+                (list(quotes), days[0] - CLOSE_WINDOW, days[-1]),
             )
             history = {(r[0], r[1]): (r[2], r[3]) for r in cur.fetchall()}
+            trusted, held = split_suspicious(quotes, board, history)
             updates, inserts, revisions, seeds, conflicts = plan(
-                quotes, board, history, today
+                trusted, {t: board[t] for t in trusted}, history, today
             )
             result.update({
+                "held_suspicious": {
+                    t: {"reason": reason, "buy": quotes[t]["buy"],
+                        "sell": quotes[t]["sell"], "updated": quotes[t]["updated"]}
+                    for t, reason in sorted(held.items())
+                },
                 "db_role": role,
                 "dashboard_updates_planned": len(updates),
                 "history_inserts_planned": len(inserts),
