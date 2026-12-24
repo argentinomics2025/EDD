@@ -124,3 +124,20 @@ class TestIndecFirst(unittest.TestCase):
         if not path: self.skipTest("sin archivo local del INDEC")
         idx,inp=parse_xls(open(path,"rb").read())
         self.assertGreaterEqual(len(idx),177); self.assertEqual(set(inp[max(inp)]),set(FIELDS))
+
+class TestAuditSeriesCode(unittest.TestCase):
+    def test_indec_source_keeps_the_series_code_the_audit_table_requires(self):
+        import scripts.ec021_isac_monthly as m
+        months=[date(2024+i//12,i%12+1,1) for i in range(36)]
+        months=[d for d in months if d<=date(2026,10,1)]
+        idx={d:Decimal(100+i) for i,d in enumerate(months)}
+        inp={d:{f:Decimal(100+i) for f in FIELDS} for i,d in enumerate(months)}
+        orig=(m.fetch_xls,m.parse_xls)
+        m.fetch_xls=lambda year,http:(b"x","https://www.indec.gob.ar/ftp/cuadros/economia/sh_isac_2026.xls")
+        m.parse_xls=lambda c:(idx,inp)
+        try:
+            r=m.source_report("2026-12",http=None,today=date(2026,12,10))
+        finally:
+            m.fetch_xls,m.parse_xls=orig
+        self.assertEqual(r["index_series"],"33.2_ISAC_SIN_EDAD_0_M_23_56")
+        self.assertTrue(r["index_url"].startswith("https://www.indec.gob.ar/"))
