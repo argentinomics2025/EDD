@@ -17,6 +17,10 @@ from urllib.parse import urlparse
 import requests
 
 from scripts.ec021_construction_isac_readonly_audit import SOURCE as INDEX_URL, SERIES
+from scripts.ec021_isac_indec_xls import (
+    ACTIVITY_SERIES as INDEC_ACTIVITY_SERIES, INPUTS_SERIES as INDEC_INPUTS_SERIES,
+    canonical_sha, fetch_xls, parse_xls
+)
 from scripts.ec021_isac_inputs_readonly_audit import (
     SOURCE as INPUTS_URL, FIELDS, SOURCE_COLUMNS, DB, DB_INPUTS, KEY
 )
@@ -26,6 +30,10 @@ START = date(2026, 10, 1)
 ACT_COLS = ("fecha", "indice", "variacion_mensual")
 INPUT_COLS = ("fecha",) + tuple(FIELDS) + tuple("var_" + f for f in FIELDS)
 HEADERS = {"User-Agent": "EconomiaCriolla-ISAC/1.0"}
+# El INDEC revisa la serie desestacionalizada cada mes (decimas de punto en los meses recientes).
+# El historial de actividad se tolera hasta este margen en puntos de indice; los insumos
+# (serie original) siguen con tolerancia de redondeo: no se revisan.
+ACTIVITY_REVISION_TOLERANCE = Decimal("1.0")
 
 def dec(value):
     d=Decimal(str(value))
@@ -95,14 +103,46 @@ def parse_inputs(content):
 # salga antes del cierre de la ventana del cron (día 24).
 SYNC_GRACE_LAST_DAY = 20
 
+def load_official(target, *, http, today):
+    """Lee primero el Excel del INDEC (sale el dia del informe) y cae a la copia de datos.gob.ar.
+
+    Se usa el INDEC si ya trae el mes objetivo en ambas series; si no, la copia de datos.gob.ar,
+    que mantiene las reglas de espera/sincronizacion de antes. Nunca se mezclan fuentes."""
+    indec=None
+    for year in dict.fromkeys((today.year,target.year)):
+        try:
+            content,url=fetch_xls(year,http=http)
+            ix,inp=parse_xls(content)
+        except Exception:
+            continue
+        indec=(ix,inp,url)
+        if target in ix and target in inp:
+            break
+    if indec and target in indec[0] and target in indec[1]:
+        ix,inp,url=indec
+        sha=canonical_sha(ix,inp,target)
+        return ix,inp,{"name":"indec","index_sha":sha,"inputs_sha":sha,"index_url":url,
+                       "index_series":INDEC_ACTIVITY_SERIES,"inputs_url":url}
+    try:
+        index_bytes,index_sha=fetch(INDEX_URL,params={"ids":SERIES,"limit":500,"format":"json"},http=http)
+        inputs_bytes,inputs_sha=fetch(INPUTS_URL,http=http)
+        return parse_index(index_bytes),parse_inputs(inputs_bytes),{
+            "name":"datos.gob.ar","index_sha":index_sha,"inputs_sha":inputs_sha,
+            "index_url":INDEX_URL,"index_series":SERIES,"inputs_url":INPUTS_URL}
+    except Exception:
+        if not indec:
+            raise
+        ix,inp,url=indec
+        sha=canonical_sha(ix,inp,target)
+        return ix,inp,{"name":"indec","index_sha":sha,"inputs_sha":sha,"index_url":url,
+                       "index_series":INDEC_ACTIVITY_SERIES,"inputs_url":url}
+
 def source_report(release_month, *, http=requests, today=None):
     if not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])",release_month):
         raise ValueError("Invalid release month")
     target=target_month(release_month)
-    index_bytes,index_sha=fetch(INDEX_URL,params={"ids":SERIES,"limit":500,"format":"json"},http=http)
-    inputs_bytes,inputs_sha=fetch(INPUTS_URL,http=http)
-    index,inputs=parse_index(index_bytes),parse_inputs(inputs_bytes)
     today=today or date.today()
+    index,inputs,prov=load_official(target,http=http,today=today)
     if max(index)>today.replace(day=1) or max(inputs)>today.replace(day=1):
         raise ValueError("Future official source month")
     common={d for d in index if d in inputs}
@@ -151,9 +191,9 @@ def source_report(release_month, *, http=requests, today=None):
         cursor=(cursor-timedelta(days=1)).replace(day=1)
     return {"status":"source_ready","period":target.isoformat(),"activity":activity,
             "history_to_reconcile":history,
-            "inputs":input_values,"source_index_sha":index_sha,"source_inputs_sha":inputs_sha,
-            "index_url":INDEX_URL,"index_series":SERIES,"inputs_url":INPUTS_URL,
-            "writes_to_supabase":False}
+            "inputs":input_values,"source_index_sha":prov["index_sha"],"source_inputs_sha":prov["inputs_sha"],
+            "index_url":prov["index_url"],"index_series":prov["index_series"],"inputs_url":prov["inputs_url"],
+            "source_name":prov["name"],"writes_to_supabase":False}
 
 def compare_published(actual,incoming, cols, tolerance=Decimal("0.051")):
     for key in cols:
@@ -195,7 +235,7 @@ def insert_once(report, dsn):
                     when=date.fromisoformat(month["fecha"])
                     cur.execute("SELECT indice FROM public.construccion_actividad WHERE fecha=%s",(when,))
                     stored=cur.fetchone()
-                    if not stored or abs(Decimal(str(stored[0]))-Decimal(month["indice"]))>Decimal("0.051"):
+                    if not stored or abs(Decimal(str(stored[0]))-Decimal(month["indice"]))>ACTIVITY_REVISION_TOLERANCE:
                         raise ValueError("Adjusted ISAC recent history revised: manual edition review")
                     cur.execute("SELECT "+",".join(FIELDS)+" FROM public.construccion_insumos WHERE fecha=%s",(when,))
                     stored=cur.fetchone()

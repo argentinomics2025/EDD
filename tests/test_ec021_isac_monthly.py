@@ -84,3 +84,43 @@ class TestISACMonthly(unittest.TestCase):
     def test_start_cutoff(self):
         self.assertEqual(START,date(2026,10,1))
 if __name__=="__main__":unittest.main()
+
+class TestIndecFirst(unittest.TestCase):
+    """El Excel del INDEC manda cuando ya trae el mes; si no, la copia de datos.gob.ar."""
+    def _fake(self, indec_last):
+        import scripts.ec021_isac_monthly as m
+        months=[date(2024+i//12,i%12+1,1) for i in range(36)]
+        months=[d for d in months if d<=indec_last]
+        idx={d:Decimal(100+i) for i,d in enumerate(months)}
+        inp={d:{f:Decimal(100+i) for f in FIELDS} for i,d in enumerate(months)}
+        return m,idx,inp
+    def test_indec_used_when_it_has_target(self):
+        m,idx,inp=self._fake(date(2026,10,1))
+        orig=(m.fetch_xls,m.parse_xls)
+        m.fetch_xls=lambda year,http: (b"x","https://www.indec.gob.ar/ftp/cuadros/economia/sh_isac_%d.xls"%year)
+        m.parse_xls=lambda content:(idx,inp)
+        try:
+            r=m.source_report("2026-12",http=None,today=date(2026,12,10))
+        finally:
+            m.fetch_xls,m.parse_xls=orig
+        self.assertEqual(r["status"],"source_ready")
+        self.assertEqual(r["source_name"],"indec")
+        self.assertEqual(r["source_index_sha"],r["source_inputs_sha"])
+        self.assertEqual(r["activity"]["indice"],str(idx[date(2026,10,1)]))
+    def test_sha_ignores_months_after_target(self):
+        from scripts.ec021_isac_indec_xls import canonical_sha
+        m,idx,inp=self._fake(date(2026,10,1))
+        a=canonical_sha(idx,inp,date(2026,9,1))
+        idx2=dict(idx); idx2[date(2026,10,1)]=Decimal(1)
+        self.assertEqual(a,canonical_sha(idx2,inp,date(2026,9,1)))
+        self.assertNotEqual(a,canonical_sha(idx,inp,date(2026,10,1)))
+    def test_falls_back_to_datos_when_indec_fails(self):
+        r=source_report("2026-12",http=TestISACMonthly._http(TestISACMonthly(),date(2026,10,1),date(2026,10,1)),today=date(2026,12,10))
+        self.assertEqual(r["source_name"],"datos.gob.ar")
+    def test_real_excel_layout_if_present(self):
+        import os
+        from scripts.ec021_isac_indec_xls import parse_xls
+        path=os.environ.get("ISAC_XLS_FIXTURE")
+        if not path: self.skipTest("sin archivo local del INDEC")
+        idx,inp=parse_xls(open(path,"rb").read())
+        self.assertGreaterEqual(len(idx),177); self.assertEqual(set(inp[max(inp)]),set(FIELDS))
