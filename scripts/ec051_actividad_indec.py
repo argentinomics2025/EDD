@@ -1,6 +1,7 @@
 """EC-051 Actividad: EMAE (total y 15 sectores) y PBI, de los Excel oficiales del INDEC.
+EC-096 suma industria (IPI), desempleo (EPH) y puestos de trabajo por sector.
 
-Lee los tres archivos del INDEC y guarda en public.actividad_oficial los datos nuevos y los que el
+Lee los archivos del INDEC y guarda en public.actividad_oficial los datos nuevos y los que el
 INDEC corrigió. Solo agrega filas: una corrección es otra fila con la fecha de la publicación nueva.
 Se guardan los índices y los montos, no las variaciones: el sitio las calcula.
 
@@ -14,6 +15,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import time
 from email.utils import parsedate_to_datetime
 from typing import Callable
@@ -23,6 +25,7 @@ from urllib.request import Request, urlopen
 
 HOST = "www.indec.gob.ar"
 BASE = f"https://{HOST}/ftp/cuadros/economia/"
+SOCIAL = f"https://{HOST}/ftp/cuadros/sociedad/"
 MAX_FILE = 20_000_000
 XLS = b"\xd0\xcf\x11\xe0"  # el INDEC responde 200 con una página web cuando el archivo no existe
 
@@ -38,8 +41,9 @@ GDP = {"producto interno bruto": "pbi", "importaciones fob": "importaciones", "c
        "consumo público": "publico", "exportaciones fob": "exportaciones", "formación bruta de capital fijo": "inversion"}
 GDP_SA = {"pib": "pbi", "importaciones": "importaciones", "consumo privado": "consumo", "consumo público": "publico",
           "fbcf": "inversion", "exportaciones": "exportaciones"}
-FIRST = {"emae": "2004-01", "sectores": "2023-01", "pbi": "2019-01"}
-MAX_AGE_DAYS = {"emae": 95, "sectores": 95, "pbi": 180}  # desde el fin del último período publicado
+FIRST = {"emae": "2004-01", "sectores": "2023-01", "pbi": "2019-01", "industria": "2016-01", "empleo": "2017-01", "puestos": "2016-01"}
+STEP = {"emae": 1, "sectores": 1, "pbi": 3, "industria": 1, "empleo": 3, "puestos": 3}
+MAX_AGE_DAYS = {"emae": 95, "sectores": 95, "pbi": 180, "industria": 80, "empleo": 185, "puestos": 215}  # desde el fin del último período publicado
 
 Series = dict[str, dict[str, float]]  # serie -> período -> valor
 
@@ -49,9 +53,9 @@ class ActividadError(ValueError):
 
 
 # ── Descarga ───────────────────────────────────────────────────────
-def fetch(name: str, *, opener: Callable = urlopen, wait: Callable[[float], None] = time.sleep) -> tuple[dt.date, bytes] | None:
+def fetch(name: str, *, base: str = BASE, opener: Callable = urlopen, wait: Callable[[float], None] = time.sleep) -> tuple[dt.date, bytes] | None:
     """Fecha de publicación y contenido, o None si el INDEC no tiene ese archivo."""
-    request = Request(BASE + name, headers={"User-Agent": "EconomiaCriolla-EC051/1.0"})
+    request = Request(base + name, headers={"User-Agent": "EconomiaCriolla-EC051/1.0"})
     for pause in (5, 20, None):
         try:
             with opener(request, timeout=60) as response:
@@ -80,13 +84,15 @@ def fetch(name: str, *, opener: Callable = urlopen, wait: Callable[[float], None
         raise ActividadError(f"{name} no dice cuándo se publicó") from None
 
 
-def gdp_suffixes(today: dt.date) -> list[str]:
-    """Los archivos del PBI llevan el mes en que se publican: 03, 06, 09 y 12. Primero el más nuevo."""
-    year, month = today.year, today.month - today.month % 3
+def suffixes(today: dt.date, first: int) -> list[str]:
+    """Los archivos trimestrales llevan el mes en que se publican. Primero el más nuevo.
+
+    PBI y desempleo: 03, 06, 09 y 12 (first=3). Puestos de trabajo: 01, 04, 07 y 10 (first=1)."""
+    year, month = today.year, today.month - (today.month - first) % 3
     out = []
     for _ in range(3):
-        if month == 0:
-            year, month = year - 1, 12
+        if month <= 0:
+            year, month = year - 1, month + 12
         out.append(f"{month:02d}_{year % 100:02d}")
         month -= 3
     return out
@@ -190,6 +196,60 @@ def read_gdp_sa(raw: bytes) -> Series:
     return {f"{name}_sa": column(quarters, head.index(start), FIRST["pbi"]) for start, name in GDP_SA.items()}
 
 
+def wide_quarters(years: list, quarters: list) -> dict[str, int]:
+    """Columna de cada trimestre cuando el año está en una fila ("Año 2026", "2026 (3)") y el trimestre en la de abajo."""
+    out, year = {}, None
+    for i, cell in enumerate(quarters):
+        found = re.search(r"20\d\d", str(years[i])) if i < len(years) else None
+        year = int(found.group()) if found else year
+        quarter = re.match(r"([1-4])\S* trimestre", text(cell))  # puede traer una llamada: "3° trimestre (1)", "3° trimestre*"
+        if year and quarter:
+            period = f"{year}-{int(quarter.group(1)) * 3 - 2:02d}"
+            if period in out:
+                raise ActividadError(f"{period} está repetido")
+            out[period] = i
+    return out
+
+
+def wide_row(row: list, columns: dict[str, int], first: str) -> dict[str, float]:
+    return {p: row[i] for p, i in columns.items() if p >= first and i < len(row) and isinstance(row[i], float)}
+
+
+def read_industry(raw: bytes) -> Series:
+    """IPI manufacturero, nivel general. El año está en la segunda columna y el mes en la tercera."""
+    rows = [row[1:] for row in sheet(raw, "Cuadro 1")]
+    head = next((r for r in rows if any(text(c) == "serie original" for c in r)), [])
+    months = rows_by_period(rows, MONTHS, 1)
+    return {"ipi": column(months, find(head, "serie original"), FIRST["industria"]),
+            "ipi_sa": column(months, find(head, "serie desestacionalizada"), FIRST["industria"])}
+
+
+def read_unemployment(raw: bytes) -> Series:
+    rows = sheet(raw, "Cuadro 1.1")
+    at = next((i for i, r in enumerate(rows) if any(text(c).startswith("1° trimestre") for c in r)), 0)
+    columns = wide_quarters(rows[at - 1], rows[at]) if at else {}
+    found = [r for r in rows if text(r[0]) == "desocupación abierta"]
+    if len(found) != 1:
+        raise ActividadError("No se encuentra la tasa de desocupación")
+    return {"desocupacion": wide_row(found[0], columns, FIRST["empleo"])}
+
+
+def read_jobs(raw: bytes) -> Series:
+    """Miles de puestos de trabajo por sector. La P es el servicio doméstico, que el EMAE no tiene."""
+    rows = sheet(raw, "Puestos")
+    if "puestos de trabajo en miles" not in text(rows[0][0]):
+        raise ActividadError("La hoja de puestos de trabajo cambió")
+    columns = wide_quarters(rows[2], rows[3])
+    out: Series = {}
+    for row in rows[4:]:
+        letter = str(row[0]).strip()
+        if letter in tuple(SECTORS + "P"):
+            if f"puestos_{letter.lower()}" in out:
+                raise ActividadError(f"El sector {letter} está repetido")
+            out[f"puestos_{letter.lower()}"] = wide_row(row, columns, FIRST["puestos"])
+    return out
+
+
 def next_period(period: str, step: int) -> str:
     year, month = map(int, period.split("-"))
     month += step
@@ -201,14 +261,15 @@ def period_end(period: str, step: int) -> dt.date:
 
 
 EXPECTED = {"emae": {"emae", "emae_sa"}, "sectores": {f"emae_{s.lower()}" for s in SECTORS},
-            "pbi": {name + end for name in GDP.values() for end in ("", "_sa")}}
+            "pbi": {name + end for name in GDP.values() for end in ("", "_sa")},
+            "industria": {"ipi", "ipi_sa"}, "empleo": {"desocupacion"}, "puestos": {f"puestos_{s.lower()}" for s in SECTORS + "P"}}
 
 
 def validate(group: str, series: Series, published: dt.date) -> Series:
     """Todas las series del archivo completas, positivas y con el mismo último período."""
     if set(series) != EXPECTED[group]:
         raise ActividadError(f"Al archivo de {group} le faltan series")
-    step = 3 if group == "pbi" else 1
+    step = STEP[group]
     last = max((max(v, default="") for v in series.values()), default="")
     if not last:
         raise ActividadError(f"El archivo de {group} no trae datos")
@@ -234,7 +295,7 @@ def read_source(today: dt.date) -> dict[str, tuple[dt.date, Series]]:
         if not got:
             raise ActividadError(f"El INDEC ya no tiene {name}")
         out[group] = got[0], validate(group, reader(got[1]), got[0])
-    for suffix in gdp_suffixes(today):
+    for suffix in suffixes(today, 3):
         plain, adjusted = fetch(f"sh_oferta_demanda_{suffix}.xls"), fetch(f"sh_oferta_demanda_desest_{suffix}.xls")
         if plain and adjusted:
             published = max(plain[0], adjusted[0])
@@ -243,12 +304,38 @@ def read_source(today: dt.date) -> dict[str, tuple[dt.date, Series]]:
     raise ActividadError("El INDEC no tiene los archivos del PBI")
 
 
+def read_extra(group: str, today: dt.date) -> tuple[dt.date, Series]:
+    names, base, reader = {
+        "industria": ([f"sh_ipi_manufacturero_{y}.xls" for y in (today.year, today.year - 1)], BASE, read_industry),
+        "empleo": ([f"cuadros_tasas_indicadores_eph_{s}.xls" for s in suffixes(today, 3)], SOCIAL, read_unemployment),
+        "puestos": ([f"serie_cgi_{s}.xls" for s in suffixes(today, 1)], BASE, read_jobs),
+    }[group]
+    for name in names:
+        got = fetch(name, base=base)
+        if got:
+            return got[0], validate(group, reader(got[1]), got[0])
+    raise ActividadError(f"El INDEC no tiene los archivos de {group}")
+
+
+def read_extras(today: dt.date) -> tuple[dict[str, tuple[dt.date, Series]], list[str]]:
+    """Si uno de estos archivos falla, se avisa y los demás datos se guardan igual."""
+    out, warnings = {}, []
+    for group in ("industria", "empleo", "puestos"):
+        try:
+            out[group] = read_extra(group, today)
+        except ActividadError as error:
+            warnings.append(f"{group}: {error}")
+        except (IndexError, TypeError, ValueError) as error:
+            warnings.append(f"{group}: el archivo cambió de forma ({type(error).__name__})")
+    return out, warnings
+
+
 # ── Decisión ───────────────────────────────────────────────────────
 def max_revision(name: str) -> float:
     """Una corrección mayor, o un cambio de año base, necesita una persona."""
     if name in ("emae", "emae_sa", "pbi", "pbi_sa"):
         return 0.03
-    return 0.80 if name == "emae_b" else 0.20  # la pesca es chica y se corrige mucho
+    return 0.80 if name in ("emae_b", "puestos_b") else 0.20  # la pesca es chica y se corrige mucho
 
 
 def plan(source: dict[str, tuple[dt.date, Series]], existing: dict[tuple[str, str], tuple[dt.date, float]], today: dt.date) -> dict:
@@ -256,7 +343,7 @@ def plan(source: dict[str, tuple[dt.date, Series]], existing: dict[tuple[str, st
     new, warnings = [], []
     for group, (published, series) in source.items():
         last = max(next(iter(series.values())))
-        if (today - period_end(last, 3 if group == "pbi" else 1)).days > MAX_AGE_DAYS[group]:
+        if (today - period_end(last, STEP[group])).days > MAX_AGE_DAYS[group]:
             warnings.append(f"{group}: sin datos nuevos después de {last}")
         rows, problem = [], None
         for name, values in series.items():
@@ -291,9 +378,15 @@ def run(mode: str) -> dict:
     dsn = os.getenv("EC021_AGRO_FOB_DB_DSN", "")
     if mode != "source" and not dsn:
         raise ActividadError("Falta la conexión a la base")
-    source = read_source(today)
+    extras, failed = read_extras(today)
+    source = {**read_source(today), **extras}
+
+    def decide(existing: dict) -> dict:
+        result = plan(source, existing, today)
+        result["warnings"] = failed + result["warnings"]
+        return result
     if mode == "source":
-        return report(source, plan(source, {}, today), status="solo_fuente")
+        return report(source, decide({}), status="solo_fuente")
     import psycopg
 
     with psycopg.connect(dsn, connect_timeout=10, autocommit=True) as conn, conn.cursor() as cur:
@@ -302,7 +395,7 @@ def run(mode: str) -> dict:
             raise ActividadError("Usuario de base equivocado")
         cur.execute(f"SELECT DISTINCT ON (serie, periodo) serie, periodo, publicado, valor FROM {TABLE} ORDER BY serie, periodo, publicado DESC")
         existing = {(s, p.isoformat()[:7]): (published, float(v)) for s, p, published, v in cur.fetchall()}
-        result = plan(source, existing, today)
+        result = decide(existing)
         if mode == "check" or not result["new"]:
             return report(source, result, status="comparado_sin_escribir" if mode == "check" else "sin_cambios")
         with conn.transaction():

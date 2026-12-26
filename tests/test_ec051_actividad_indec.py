@@ -8,8 +8,8 @@ from unittest import mock
 from urllib.error import HTTPError
 
 from scripts import ec051_actividad_indec as robot
-from scripts.ec051_actividad_indec import (ActividadError, fetch, gdp_suffixes, next_period, period_end, plan, read_emae,
-                                           read_gdp, read_gdp_sa, read_sectors, validate)
+from scripts.ec051_actividad_indec import (ActividadError, fetch, next_period, period_end, plan, read_emae, read_gdp, read_gdp_sa,
+                                           read_industry, read_jobs, read_sectors, read_unemployment, suffixes, validate)
 
 TODAY, PUBLISHED = dt.date(2026, 12, 23), dt.date(2026, 12, 21)
 
@@ -68,6 +68,29 @@ class Lectura(unittest.TestCase):
         with sheets([head[:-1]]), self.assertRaises(ActividadError):
             read_gdp_sa(b"")
 
+    def test_industria(self):
+        rows = [["Cuadro 1"] + [""] * 8, ["Período", "", "", "Serie original", "", "", "", "Serie desestacionalizada (1)", ""],
+                ["", 2025.0, "Diciembre", 1.0, "", "", "", 2.0, ""], ["", "2026*", "Enero", 3.0, "", "", "", 4.0, ""]]
+        with sheets(rows):
+            self.assertEqual(read_industry(b""), {"ipi": {"2025-12": 1.0, "2026-01": 3.0}, "ipi_sa": {"2025-12": 2.0, "2026-01": 4.0}})
+
+    def test_desempleo(self):
+        rows = [["Cuadro 1.1"], ["", "Año 2025", "", "", "Año 2026", ""],
+                ["", "1° trimestre", "2º trimestre (1)", "", "1° trimestre", "2° trimestre*"],
+                ["Empleo", 45.0, 45.0, "", 44.0, 44.0], ["Desocupación abierta", 6.6, 7.5, "", 7.8, 7.9]]
+        rows[0] += [""] * 5
+        with sheets(rows):
+            self.assertEqual(read_unemployment(b""), {"desocupacion": {"2025-01": 6.6, "2025-04": 7.5, "2026-01": 7.8, "2026-04": 7.9}})
+        with sheets(rows[:4]), self.assertRaises(ActividadError):
+            read_unemployment(b"")
+
+    def test_puestos_sin_totales(self):
+        rows = [["Insumo de mano de obra. Puestos de trabajo en miles."], [""], ["Sector", "", "2025", "", "", "2026 (3)"],
+                ["", "", "4º trimestre", "Total", "", "1º trimestre"], ["", "Total general", 9.0, 9.0, "", 9.0],
+                ["A", "Agricultura", 1.0, 5.0, "", 2.0], ["P", "Hogares", 3.0, 5.0, "", 4.0]]
+        with sheets(rows):
+            self.assertEqual(read_jobs(b""), {"puestos_a": {"2025-10": 1.0, "2026-01": 2.0}, "puestos_p": {"2025-10": 3.0, "2026-01": 4.0}})
+
     def test_valida_series_completas(self):
         good = {n: {p: 100.12345 for p in periods("emae", "2026-10")} for n in ("emae", "emae_sa")}
         self.assertEqual(validate("emae", good, PUBLISHED)["emae"]["2026-10"], 100.1235)
@@ -112,9 +135,24 @@ class Fuente(unittest.TestCase):
         self.assertEqual(len(calls), 5)
 
     def test_archivos_del_pbi(self):
-        self.assertEqual(gdp_suffixes(TODAY), ["12_26", "09_26", "06_26"])
-        self.assertEqual(gdp_suffixes(dt.date(2027, 2, 1)), ["12_26", "09_26", "06_26"])
-        self.assertEqual(gdp_suffixes(dt.date(2027, 3, 1))[0], "03_27")
+        self.assertEqual(suffixes(TODAY, 3), ["12_26", "09_26", "06_26"])
+        self.assertEqual(suffixes(dt.date(2027, 2, 1), 3), ["12_26", "09_26", "06_26"])
+        self.assertEqual(suffixes(dt.date(2027, 3, 1), 3)[0], "03_27")
+
+    def test_archivos_de_puestos(self):
+        self.assertEqual(suffixes(TODAY, 1), ["10_26", "07_26", "04_26"])
+        self.assertEqual(suffixes(dt.date(2027, 1, 21), 1), ["01_27", "10_26", "07_26"])
+
+    def test_si_un_archivo_nuevo_falla_los_otros_siguen(self):
+        def one(group, _today):
+            if group == "empleo":
+                raise ActividadError("sin archivo")
+            if group == "puestos":
+                raise IndexError
+            return PUBLISHED, {"ipi": {"2026-10": 1.0}}
+        with mock.patch.object(robot, "read_extra", side_effect=one):
+            got, warnings = robot.read_extras(TODAY)
+        self.assertEqual((list(got), len(warnings)), (["industria"], 2))
 
     def test_fin_de_periodo(self):
         self.assertEqual((period_end("2026-10", 1), period_end("2026-10", 3)), (dt.date(2026, 10, 31), dt.date(2026, 12, 31)))
@@ -160,7 +198,7 @@ class Seguridad(unittest.TestCase):
         self.assertIsNone(re.search(r"\b(UPDATE|DELETE|TRUNCATE|DROP|ALTER|ON CONFLICT)\b", code))
 
     def test_las_series_entran_en_la_tabla(self):
-        sql = (Path(robot.__file__).parents[1] / "docs/ec051/crear_tabla.sql").read_text(encoding="utf-8")
+        sql = (Path(robot.__file__).parents[1] / "docs/ec051/sumar_series.sql").read_text(encoding="utf-8")
         allowed = re.search(r"serie ~ '([^']+)'", sql).group(1)
         for names in robot.EXPECTED.values():
             for name in names:

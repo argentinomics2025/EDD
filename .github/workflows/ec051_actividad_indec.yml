@@ -1,4 +1,4 @@
-name: EC-051 Actividad — EMAE y PBI del INDEC
+name: EC-051 Actividad — EMAE, PBI, industria y empleo del INDEC
 on:
   pull_request:
     branches: [main]
