@@ -1,0 +1,27 @@
+name: EC sonda de fuentes de Agro (solo lectura, temporal)
+on:
+  pull_request:
+    paths: ['.github/workflows/ec_sonda_agro_fuentes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probar fuentes
+        run: |
+          probe() {
+            echo "== $1"
+            curl -sS -L -m 30 -A "EconomiaCriolla-sonda/1.0" -o /tmp/r.out -w "%{http_code} %{size_download}B %{content_type}\n" "$1" 2>&1 || true
+            head -c 300 /tmp/r.out 2>/dev/null | tr -d '\r' | tr '\n' ' '
+            echo
+          }
+          probe "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/"
+          probe "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/index.php"
+          probe "https://www.boletinoficial.gob.ar/seccion/primera"
+          probe "https://servicios.infoleg.gob.ar/infolegInternet/anexos/390000-394999/392645/norma.htm"
+          probe "https://www.argentina.gob.ar/normativa/nacional/decreto-423-2026"
+          echo "== links de márgenes"
+          curl -sS -L -m 30 "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/" | grep -oiE 'href="[^"]*(\.pdf|resultados|margen)[^"]*"' | head -20 || true
