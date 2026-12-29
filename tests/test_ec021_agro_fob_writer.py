@@ -147,3 +147,20 @@ class CatchUp(unittest.TestCase):
         self.assertEqual(res["status"],"caught_up")
         self.assertEqual(res["skipped_incomplete"],["2026-12-15"])
         self.assertEqual(res["inserted"],["2026-12-16"])
+
+    def test_today_not_yet_published_is_not_an_error(self):
+        def runner(**kw):
+            raise AgroFOBError("Official API unavailable on both allowed endpoints (JSONDecodeError,HTTPError)")
+        import os
+        os.environ["EC021_AGRO_FOB_DB_DSN"]="x"
+        stored={d.isoformat() for d in writer.missing_dates(set(),today=dt.date(2026,12,29),days=14)}-{"2026-12-29"}
+        res=writer.run_catch_up(apply=True,today=dt.date(2026,12,29),runner=runner,reader=lambda dsn:stored)
+        self.assertEqual(res["status"],"caught_up")
+        self.assertEqual(res["skipped_no_publication"],["2026-12-29"])
+    def test_source_down_for_a_past_day_still_stops(self):
+        def runner(**kw):
+            raise AgroFOBError("Official API unavailable on both allowed endpoints (URLError)")
+        import os
+        os.environ["EC021_AGRO_FOB_DB_DSN"]="x"
+        res=writer.run_catch_up(apply=True,today=dt.date(2026,12,29),runner=runner,reader=lambda dsn:set())
+        self.assertEqual(res["status"],"stopped")
