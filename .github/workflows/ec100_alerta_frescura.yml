@@ -23,7 +23,7 @@ jobs:
           set -u
           TITLE="EC-100 | Datos atrasados"
           OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
-          if ! curl -fsS -m 40 -A "EconomiaCriolla-frescura/1.0" https://economiacriolla.com.ar/api/frescura -o /tmp/f.json; then
+          if ! curl -fsSL -m 40 -A "EconomiaCriolla-frescura/1.0" https://economiacriolla.com.ar/api/frescura -o /tmp/f.json; then
             BODY="No se pudo leer https://economiacriolla.com.ar/api/frescura. Ejecución: https://github.com/$REPO/actions/runs/$RUN_ID"
             STALE="endpoint-caido"
           else
