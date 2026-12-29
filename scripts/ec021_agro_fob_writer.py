@@ -138,15 +138,85 @@ def run(*, apply: bool = False, check_db: bool = False, date_text: str | None = 
     return report
 
 
+CATCH_UP_DAYS = 14
+NO_PUBLICATION = "No official FOB publication for requested date"
+
+
+def missing_dates(stored: set[str], *, today: dt.date, days: int = CATCH_UP_DAYS) -> list[dt.date]:
+    """Días hábiles sin edición guardada, del más viejo al más nuevo.
+
+    Nunca antes de BACKFILL_START. Los feriados sin publicación se reintentan en cada
+    corrida dentro de la ventana y se descartan cuando la fuente no tiene la edición.
+    """
+    start = max(BACKFILL_START, today - dt.timedelta(days=days))
+    out, day = [], start
+    while day <= today:
+        if day.weekday() < 5 and day.isoformat() not in stored:
+            out.append(day)
+        day += dt.timedelta(days=1)
+    return out
+
+
+def stored_dates(dsn: str) -> set[str]:
+    import psycopg
+    from psycopg.rows import dict_row
+    with psycopg.connect(dsn, row_factory=dict_row, connect_timeout=10, autocommit=True) as conn:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '15s'")
+                cur.execute("SET LOCAL transaction_read_only = on")
+                cur.execute("SELECT DISTINCT fecha::text AS f FROM " + TABLE + " WHERE fecha >= %s", (BACKFILL_START,))
+                return {r["f"] for r in cur.fetchall()}
+
+
+def run_catch_up(*, apply: bool, today: dt.date | None = None, runner=None, reader=None) -> dict:
+    """Completa solo las ediciones oficiales que faltan, en orden. Sin inventar datos.
+
+    Salta un día solo si la fuente dice que no hay edición. Cualquier otro error corta
+    la corrida y se avisa: no se sigue con días posteriores.
+    """
+    today = today or dt.datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+    dsn = os.getenv("EC021_AGRO_FOB_DB_DSN", "")
+    if not dsn:
+        raise AgroFOBError("Exclusive database connection missing")
+    runner = runner or run
+    stored = (reader or stored_dates)(dsn)
+    inserted, skipped, incomplete = [], [], []
+    for day in missing_dates(stored, today=today):
+        try:
+            res = runner(apply=apply, check_db=not apply, date_text=day.isoformat())
+        except AgroFOBError as exc:
+            if str(exc) == NO_PUBLICATION:
+                skipped.append(day.isoformat())
+                continue
+            if str(exc).startswith("Incomplete official"):
+                incomplete.append(day.isoformat())  # edición oficial a medias: se avisa y se sigue
+                continue
+            return {"status": "stopped", "reason": str(exc), "failed_date": day.isoformat(),
+                    "inserted": inserted, "skipped_no_publication": skipped,
+                    "skipped_incomplete": incomplete, "applied": bool(inserted)}
+        if res.get("applied"):
+            inserted.append(day.isoformat())
+    return {"status": "caught_up", "inserted": inserted, "skipped_no_publication": skipped,
+            "skipped_incomplete": incomplete, "applied": bool(inserted)}
+
+
 def main() -> int:
     parser=argparse.ArgumentParser()
     choices=parser.add_mutually_exclusive_group(required=True)
     choices.add_argument("--source-only",action="store_true")
     choices.add_argument("--check-db",action="store_true")
     choices.add_argument("--commit",action="store_true")
+    parser.add_argument("--catch-up",action="store_true",help="completa las ediciones faltantes de los últimos 14 días, en orden (EC-100)")
     parser.add_argument("--date",help="YYYY-MM-DD: edición oficial puntual (carga de huecos, en orden)")
     args=parser.parse_args()
     try:
+        if args.catch_up:
+            if args.source_only or args.date:
+                raise AgroFOBError("--catch-up needs --commit or --check-db and no --date")
+            result=run_catch_up(apply=args.commit)
+            print(json.dumps(result,ensure_ascii=False,sort_keys=True))
+            return 0 if result["status"]=="caught_up" else 1
         result=(fetch_report(args.date) if args.source_only else
                 run(apply=args.commit,check_db=args.check_db,date_text=args.date))
     except AgroFOBError as exc:

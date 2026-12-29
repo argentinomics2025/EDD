@@ -103,3 +103,47 @@ class FOBBackfillDate(unittest.TestCase):
 
 
 if __name__=="__main__": unittest.main()
+
+
+class CatchUp(unittest.TestCase):
+    TODAY=dt.date(2026,12,28)
+    def test_missing_business_days_in_order(self):
+        stored={"2026-12-22","2026-12-23","2026-12-24"}
+        got=writer.missing_dates(stored,today=self.TODAY,days=7)
+        self.assertEqual([d.isoformat() for d in got],["2026-12-21","2026-12-25","2026-12-28"])
+    def test_never_before_backfill_start(self):
+        got=writer.missing_dates(set(),today=dt.date(2026,12,1),days=60)
+        self.assertEqual(got[0],writer.BACKFILL_START)
+    def test_skips_only_no_publication(self):
+        calls=[]
+        def runner(**kw):
+            calls.append(kw["date_text"])
+            if kw["date_text"]=="2026-12-25":
+                raise AgroFOBError(writer.NO_PUBLICATION)
+            return {"applied":True}
+        import os
+        os.environ["EC021_AGRO_FOB_DB_DSN"]="x"
+        res=writer.run_catch_up(apply=True,today=self.TODAY,runner=runner,
+            reader=lambda dsn:{d.isoformat() for d in writer.missing_dates(set(),today=self.TODAY,days=30)}-{"2026-12-24","2026-12-25"})
+        self.assertEqual(res["skipped_no_publication"],["2026-12-25"])
+        self.assertEqual(res["inserted"],["2026-12-24"])
+    def test_other_error_stops_run(self):
+        def runner(**kw):
+            raise AgroFOBError("Official API unavailable on both allowed endpoints (URLError)")
+        import os
+        os.environ["EC021_AGRO_FOB_DB_DSN"]="x"
+        res=writer.run_catch_up(apply=True,today=self.TODAY,runner=runner,reader=lambda dsn:set())
+        self.assertEqual(res["status"],"stopped")
+        self.assertEqual(res["failed_date"],"2026-12-14")
+    def test_incomplete_edition_is_reported_not_blocking(self):
+        def runner(**kw):
+            if kw["date_text"]=="2026-12-15":
+                raise AgroFOBError("Incomplete official 4-product / shipment batch")
+            return {"applied":kw["date_text"]=="2026-12-16"}
+        import os
+        os.environ["EC021_AGRO_FOB_DB_DSN"]="x"
+        res=writer.run_catch_up(apply=True,today=dt.date(2026,12,16),runner=runner,
+            reader=lambda dsn:{"2026-12-14"}|{"2026-12-02","2026-12-03"})
+        self.assertEqual(res["status"],"caught_up")
+        self.assertEqual(res["skipped_incomplete"],["2026-12-15"])
+        self.assertEqual(res["inserted"],["2026-12-16"])
