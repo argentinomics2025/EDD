@@ -1,0 +1,29 @@
+name: EC sonda de fuentes de combustibles (solo lectura, temporal)
+on:
+  pull_request:
+    paths: ['.github/workflows/ec_sonda_surtidor.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probar fuentes oficiales
+        run: |
+          probe() {
+            echo "== $1"
+            code=$(curl -sS -L -m 40 -A "EconomiaCriolla-sonda/1.0" -o /tmp/r.out -w "%{http_code} %{size_download}B %{content_type}" "$1" 2>&1) || true
+            echo "$code"
+            head -c 600 /tmp/r.out 2>/dev/null | tr -d '\r' | head -n 12
+            echo
+          }
+          probe "https://datos.energia.gob.ar/api/3/action/package_search?q=surtidor&rows=5"
+          probe "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor-resolucion-3142016"
+          probe "https://datos.gob.ar/api/3/action/package_search?q=precios+surtidor&rows=5"
+          probe "https://datos.energia.gob.ar/dataset/precios-en-surtidor-resolucion-3142016"
+          probe "https://www.argentina.gob.ar/produccion/energia/hidrocarburos/precios"
+          probe "https://preciosensurtidor.energia.gob.ar/"
+          probe "https://www.ypf.com/productosyservicios/Paginas/precios-combustibles.aspx"
+          probe "https://www.ypf.com/productosyservicios/Paginas/Precios-Combustibles.aspx"
