@@ -61,6 +61,18 @@ def backfill_date(text: str, *, today: dt.date | None = None) -> dt.date:
     return day
 
 
+def previous_date_query(date_text: str | None) -> tuple[str, tuple]:
+    """Fecha guardada contra la que se controla el salto.
+
+    La corrida diaria compara con la última. Una fecha explícita compara con la
+    anterior a ese día: así se completa un hueco aunque ya haya una edición más nueva.
+    """
+    sql = "SELECT max(fecha)::text AS ultimo FROM " + TABLE
+    if not date_text:
+        return sql, ()
+    return sql + " WHERE fecha < %s", (dt.date.fromisoformat(date_text),)
+
+
 def fetch_report(date_text: str | None) -> dict:
     if not date_text:
         return fetch_latest()
@@ -99,7 +111,7 @@ def run(*, apply: bool = False, check_db: bool = False, date_text: str | None = 
                 cur.execute("SELECT pg_try_advisory_xact_lock(21021, 3846) AS acquired")
                 if not cur.fetchone()["acquired"]:
                     raise AgroFOBError("Concurrent Agro run rejected")
-                cur.execute("SELECT max(fecha)::text AS ultimo FROM " + TABLE)
+                cur.execute(*previous_date_query(date_text))
                 last_db_date = cur.fetchone()["ultimo"]
                 cur.execute(
                     "SELECT serie,posicion,precio_usd_tn,circular,embarque_desde::text,embarque_hasta::text,fuente "
