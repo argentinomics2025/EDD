@@ -189,6 +189,9 @@ def run_catch_up(*, apply: bool, today: dt.date | None = None, runner=None, read
             if str(exc) == NO_PUBLICATION:
                 skipped.append(day.isoformat())
                 continue
+            if day == today and str(exc).startswith("Official API unavailable"):
+                skipped.append(day.isoformat())  # hoy todavía sin publicar: la fuente responde vacío o con error
+                continue
             if str(exc).startswith("Incomplete official"):
                 incomplete.append(day.isoformat())  # edición oficial a medias: se avisa y se sigue
                 continue
