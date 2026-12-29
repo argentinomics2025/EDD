@@ -2,7 +2,7 @@ import copy
 import unittest
 import datetime as dt
 import scripts.ec021_agro_fob_writer as writer
-from scripts.ec021_agro_fob_writer import decide,AgroFOBError,backfill_date
+from scripts.ec021_agro_fob_writer import decide,AgroFOBError,backfill_date,previous_date_query
 from scripts.ec021_agro_magyp_fob_reader import SOURCE,CODES
 
 DATE="2026-11-27"
@@ -76,6 +76,22 @@ class FOBBackfillDate(unittest.TestCase):
         batch=[dict(x,fecha="2026-12-02") for x in DATA]
         with self.assertRaises(AgroFOBError):
             decide(batch,[],"2026-12-03","2026-12-02")
+    def test_explicit_date_is_compared_with_the_previous_stored_one(self):
+        sql,params=previous_date_query("2026-12-23")
+        self.assertTrue(sql.endswith("WHERE fecha < %s"))
+        self.assertEqual(params,(dt.date(2026,12,23),))
+    def test_daily_run_is_compared_with_the_latest(self):
+        sql,params=previous_date_query(None)
+        self.assertNotIn("WHERE",sql)
+        self.assertEqual(params,())
+    def test_gap_is_filled_although_a_newer_edition_is_stored(self):
+        # Guardadas: 22/12 y 28/12. Faltan 23 y 24.
+        stored=["2026-12-22","2026-12-28"]
+        for day in ("2026-12-23","2026-12-24"):
+            limit=previous_date_query(day)[1][0].isoformat()
+            last=max(x for x in stored if x<limit)
+            self.assertEqual(decide([dict(x,fecha=day) for x in DATA],[],last,day),"insert")
+            stored.append(day)
     def test_date_without_publication_rejected(self):
         old=writer.fetch_official
         writer.fetch_official=lambda day:{"posts":[]}
