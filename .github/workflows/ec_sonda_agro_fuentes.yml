@@ -10,18 +10,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Probar fuentes
+      - name: Formato del Boletín Oficial
         run: |
-          probe() {
-            echo "== $1"
-            curl -sS -L -m 30 -A "EconomiaCriolla-sonda/1.0" -o /tmp/r.out -w "%{http_code} %{size_download}B %{content_type}\n" "$1" 2>&1 || true
-            head -c 300 /tmp/r.out 2>/dev/null | tr -d '\r' | tr '\n' ' '
-            echo
-          }
-          probe "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/"
-          probe "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/index.php"
-          probe "https://www.boletinoficial.gob.ar/seccion/primera"
-          probe "https://servicios.infoleg.gob.ar/infolegInternet/anexos/390000-394999/392645/norma.htm"
-          probe "https://www.argentina.gob.ar/normativa/nacional/decreto-423-2026"
-          echo "== links de márgenes"
-          curl -sS -L -m 30 "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/" | grep -oiE 'href="[^"]*(\.pdf|resultados|margen)[^"]*"' | head -20 || true
+          curl -sS -L -m 40 -A "EconomiaCriolla-sonda/1.0" "https://www.boletinoficial.gob.ar/seccion/primera" -o /tmp/b.html
+          echo "bytes: $(wc -c < /tmp/b.html)"
+          python3 - <<'PY'
+          import re,html
+          t=open('/tmp/b.html',encoding='utf-8',errors='ignore').read()
+          links=re.findall(r'<a[^>]+href="(/detalleAviso/primera/[^"]+)"[^>]*>(.*?)</a>',t,re.S)
+          print("detalles:",len(links))
+          for h,x in links[:12]:
+              print(h,"|",re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',html.unescape(x)))[:200])
+          print("--- fragmento")
+          i=t.find('/detalleAviso/primera/')
+          print(re.sub(r'\s+',' ',t[max(0,i-400):i+900]))
+          print("--- menciones de exportaci/retenc:",len(re.findall(r'exportaci|retenc',t,re.I)))
+          PY
