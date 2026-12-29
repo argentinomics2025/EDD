@@ -1,0 +1,56 @@
+name: EC-100 Aviso de posible cambio de retenciones
+on:
+  pull_request:
+    paths:
+      - scripts/ec100_boletin_retenciones.py
+      - tests/test_ec100_boletin_retenciones.py
+      - .github/workflows/ec100_aviso_retenciones.yml
+  schedule:
+    - cron: '45 12 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: ec100-aviso-retenciones
+  cancel-in-progress: false
+jobs:
+  boletin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pruebas
+        run: python -m unittest discover -s tests -p 'test_ec100_boletin_retenciones.py' -v
+      - name: Leer el Boletín Oficial y avisar si algo menciona exportaciones o retenciones
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -u
+          TITLE="EC-100 | Posible cambio de retenciones en el Boletín Oficial"
+          if ! python -m scripts.ec100_boletin_retenciones > /tmp/bo.json; then
+            echo "No se pudo leer el Boletín: $(cat /tmp/bo.json 2>/dev/null)"
+            gh issue comment 70 -R "$REPO" --body "EC-100: el aviso de retenciones no pudo leer el Boletín Oficial. Ejecución: https://github.com/$REPO/actions/runs/$RUN_ID" || true
+            exit 1
+          fi
+          N=$(jq '.matches|length' /tmp/bo.json)
+          echo "Avisos para revisar: $N"
+          [ "$N" -gt 0 ] || exit 0
+          OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -z "$OPEN" ]; then
+            OPEN=$(gh issue create -R "$REPO" --title "$TITLE" --body "Cada comentario es un aviso del Boletín Oficial que menciona exportaciones, derechos de exportación o retenciones (o el Decreto 423/2026). Revisar si cambia las alícuotas de lib/agro-model.mjs en el frontend. Puede haber falsos positivos." | grep -oE '[0-9]+$')
+          fi
+          EXISTING=$(gh issue view "$OPEN" -R "$REPO" --json comments,body --jq '[.body, (.comments[].body)] | join("\n")')
+          jq -c '.matches[]' /tmp/bo.json | while read -r row; do
+            ID=$(echo "$row" | jq -r .id)
+            echo "$EXISTING" | grep -q "aviso $ID" && continue
+            gh issue comment "$OPEN" -R "$REPO" --body "$(echo "$row" | jq -r '"aviso \(.id) del \(.fecha): \(.titulo)\n\(.url)"')"
+          done
