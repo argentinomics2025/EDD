@@ -1,0 +1,67 @@
+name: EC-100 Alerta de datos atrasados
+on:
+  schedule:
+    - cron: '30 13 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: ec100-alerta-frescura
+  cancel-in-progress: false
+jobs:
+  frescura:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Leer el estado de frescura del sitio y avisar si algo está atrasado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -u
+          TITLE="EC-100 | Datos atrasados"
+          OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if ! curl -fsS -m 40 -A "EconomiaCriolla-frescura/1.0" https://economiacriolla.com.ar/api/frescura -o /tmp/f.json; then
+            BODY="No se pudo leer https://economiacriolla.com.ar/api/frescura. Ejecución: https://github.com/$REPO/actions/runs/$RUN_ID"
+            STALE="endpoint-caido"
+          else
+            STALE=$(jq -r '.stale | join(", ")' /tmp/f.json)
+            BODY=$(jq -r '"Series atrasadas: " + (.stale|join(", ")) + "\n\n" + ([.items[] | select(.stale) | "- \(.id): último dato \(.last // "sin dato")" + (if .error then " (no se pudo leer)" else " (\(.daysLate) días de atraso)" end)] | join("\n"))' /tmp/f.json)
+          fi
+          if [ -z "$STALE" ]; then
+            echo "Todo al día."
+            [ -n "$OPEN" ] && gh issue comment "$OPEN" -R "$REPO" --body "Todo al día en la lectura de hoy. Se puede cerrar."
+            exit 0
+          fi
+          echo "$BODY"
+          if [ -n "$OPEN" ]; then
+            gh issue comment "$OPEN" -R "$REPO" --body "$BODY"
+          else
+            gh issue create -R "$REPO" --title "$TITLE" --body "$BODY"
+          fi
+      - name: Avisar si Agricultura publicó un informe de márgenes nuevo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          SHOWN=$(jq -r '.margenes // empty' /tmp/f.json 2>/dev/null || true)
+          [ -n "$SHOWN" ] || { echo "El sitio no informó su edición de márgenes; no se compara."; exit 0; }
+          curl -fsS -L -m 40 -A "EconomiaCriolla-frescura/1.0" "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/" -o /tmp/m.html
+          LATEST=$(python3 - <<'PY'
+          import re
+          MESES = {"marzo": "03", "junio": "06", "septiembre": "09", "diciembre": "12"}
+          html = open("/tmp/m.html", encoding="utf-8", errors="ignore").read()
+          found = {f"{y}-{MESES[m.lower()]}" for m, y in re.findall(r"Resumen Ejecutivo \((Marzo|Junio|Septiembre|Diciembre) (\d{4})\)", html, re.I)}
+          print(max(found) if found else "")
+          PY
+          )
+          [ -n "$LATEST" ] || { echo "No se encontró ninguna edición en la página de Agricultura."; exit 1; }
+          echo "Publicada: $LATEST. En el sitio: $SHOWN."
+          if [ "$LATEST" \> "$SHOWN" ]; then
+            TITLE="EC-100 | Informe de márgenes nuevo: $LATEST"
+            EXISTS=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+            [ -n "$EXISTS" ] || gh issue create -R "$REPO" --title "$TITLE" --body "Agricultura publicó la edición $LATEST de Resultados Agrícolas y el sitio muestra $SHOWN. Hay que correr scripts/ec046_agro_margenes.py del frontend con el PDF nuevo y revisar el PR. Página: https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/"
+          fi
