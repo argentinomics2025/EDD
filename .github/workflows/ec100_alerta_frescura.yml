@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '30 13 * * *'
   workflow_dispatch:
+    inputs:
+      prueba:
+        description: 'Crear solo un aviso de prueba (para confirmar que llega el mail)'
+        type: boolean
+        default: false
 permissions:
   contents: read
   issues: write
@@ -14,7 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Aviso de prueba (solo si se pidió a mano)
+        if: ${{ inputs.prueba }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh issue create -R "$REPO" --assignee argentinomics2025 --title "EC-112 | PRUEBA de aviso del robot (se puede cerrar)" --body "Prueba creada por el robot de alertas para confirmar que llega el mail. No hay ningún problema con los datos. Se puede cerrar."
       - name: Leer el estado de frescura del sitio y avisar si algo está atrasado
+        if: ${{ !inputs.prueba }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -42,6 +55,7 @@ jobs:
             gh issue create -R "$REPO" --title "$TITLE" --body "$BODY" --assignee argentinomics2025
           fi
       - name: Verificar que las páginas principales respondan
+        if: ${{ !inputs.prueba }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -59,6 +73,7 @@ jobs:
           OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$OPEN" ]; then gh issue comment "$OPEN" -R "$REPO" --body "$BODY"; else gh issue create -R "$REPO" --title "$TITLE" --body "$BODY" --assignee argentinomics2025; fi
       - name: Verificar las fuentes en vivo que usa el sitio (bonos, BCRA, petróleo y gas)
+        if: ${{ !inputs.prueba }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -81,6 +96,7 @@ jobs:
           OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$OPEN" ]; then gh issue comment "$OPEN" -R "$REPO" --body "$BODY"; else gh issue create -R "$REPO" --title "$TITLE" --body "$BODY" --assignee argentinomics2025; fi
       - name: Avisar si Agricultura publicó un informe de márgenes nuevo
+        if: ${{ !inputs.prueba }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
