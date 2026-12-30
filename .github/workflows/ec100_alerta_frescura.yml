@@ -39,8 +39,25 @@ jobs:
           if [ -n "$OPEN" ]; then
             gh issue comment "$OPEN" -R "$REPO" --body "$BODY"
           else
-            gh issue create -R "$REPO" --title "$TITLE" --body "$BODY"
+            gh issue create -R "$REPO" --title "$TITLE" --body "$BODY" --assignee argentinomics2025
           fi
+      - name: Verificar que las páginas principales respondan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          FALLAN=""
+          for P in / /dolar /inflacion /bcra /bonos /agro /articulos /enciclopedia; do
+            CODE=$(curl -sL -o /dev/null -m 40 -w '%{http_code}' -A "EconomiaCriolla-salud/1.0" "https://www.economiacriolla.com.ar$P" || echo 000)
+            echo "$P $CODE"
+            [ "$CODE" = "200" ] || FALLAN="$FALLAN\n- $P: $CODE"
+          done
+          [ -z "$FALLAN" ] && exit 0
+          TITLE="EC-112 | Páginas que no responden"
+          BODY=$(printf "Estas páginas no dieron 200:$FALLAN\n\nEjecución: https://github.com/$REPO/actions/runs/${{ github.run_id }}")
+          OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN" ]; then gh issue comment "$OPEN" -R "$REPO" --body "$BODY"; else gh issue create -R "$REPO" --title "$TITLE" --body "$BODY" --assignee argentinomics2025; fi
       - name: Avisar si Agricultura publicó un informe de márgenes nuevo
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,5 +80,5 @@ jobs:
           if [ "$LATEST" \> "$SHOWN" ]; then
             TITLE="EC-100 | Informe de márgenes nuevo: $LATEST"
             EXISTS=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
-            [ -n "$EXISTS" ] || gh issue create -R "$REPO" --title "$TITLE" --body "Agricultura publicó la edición $LATEST de Resultados Agrícolas y el sitio muestra $SHOWN. Hay que correr scripts/ec046_agro_margenes.py del frontend con el PDF nuevo y revisar el PR. Página: https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/"
+            [ -n "$EXISTS" ] || gh issue create -R "$REPO" --assignee argentinomics2025 --title "$TITLE" --body "Agricultura publicó la edición $LATEST de Resultados Agrícolas y el sitio muestra $SHOWN. Hay que correr scripts/ec046_agro_margenes.py del frontend con el PDF nuevo y revisar el PR. Página: https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/"
           fi
