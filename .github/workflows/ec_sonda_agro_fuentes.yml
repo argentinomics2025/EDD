@@ -1,0 +1,28 @@
+name: EC sonda de fuentes de Agro (solo lectura, temporal)
+on:
+  pull_request:
+    paths: ['.github/workflows/ec_sonda_agro_fuentes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Formato del Boletín Oficial
+        run: |
+          curl -sS -L -m 40 -A "EconomiaCriolla-sonda/1.0" "https://www.boletinoficial.gob.ar/seccion/primera" -o /tmp/b.html
+          echo "bytes: $(wc -c < /tmp/b.html)"
+          python3 - <<'PY'
+          import re,html
+          t=open('/tmp/b.html',encoding='utf-8',errors='ignore').read()
+          links=re.findall(r'<a[^>]+href="(/detalleAviso/primera/[^"]+)"[^>]*>(.*?)</a>',t,re.S)
+          print("detalles:",len(links))
+          for h,x in links[:12]:
+              print(h,"|",re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',html.unescape(x)))[:200])
+          print("--- fragmento")
+          i=t.find('/detalleAviso/primera/')
+          print(re.sub(r'\s+',' ',t[max(0,i-400):i+900]))
+          print("--- menciones de exportaci/retenc:",len(re.findall(r'exportaci|retenc',t,re.I)))
+          PY
