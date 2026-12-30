@@ -58,6 +58,28 @@ jobs:
           BODY=$(printf "Estas páginas no dieron 200:$FALLAN\n\nEjecución: https://github.com/$REPO/actions/runs/${{ github.run_id }}")
           OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$OPEN" ]; then gh issue comment "$OPEN" -R "$REPO" --body "$BODY"; else gh issue create -R "$REPO" --title "$TITLE" --body "$BODY" --assignee argentinomics2025; fi
+      - name: Verificar las fuentes en vivo que usa el sitio (bonos, BCRA, petróleo y gas)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          FALLAN=""
+          chk() { # nombre url [filtro jq que debe dar true]
+            if ! curl -fsSL -m 40 -A "EconomiaCriolla-salud/1.0" "$2" -o /tmp/src.out; then FALLAN="$FALLAN\n- $1: no responde"; return; fi
+            if [ -n "${3:-}" ] && ! jq -e "$3" /tmp/src.out >/dev/null 2>&1; then FALLAN="$FALLAN\n- $1: respondió, pero sin datos"; return; fi
+            echo "$1 ok"
+          }
+          chk "Bonos (data912)" "https://data912.com/live/arg_bonds" 'type=="array" and length>10'
+          chk "API del BCRA" "https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias" '.results|length>0'
+          chk "Petróleo Brent (EIA)" "https://raw.githubusercontent.com/datasets/oil-prices/main/data/brent-daily.csv"
+          chk "Petróleo WTI (EIA)" "https://raw.githubusercontent.com/datasets/oil-prices/main/data/wti-daily.csv"
+          chk "Gas natural (EIA)" "https://raw.githubusercontent.com/datasets/natural-gas/main/data/daily.csv"
+          [ -z "$FALLAN" ] && exit 0
+          TITLE="EC-112 | Fuentes en vivo caídas"
+          BODY=$(printf "Estas fuentes que lee el sitio no respondieron bien:$FALLAN\n\nEjecución: https://github.com/$REPO/actions/runs/${{ github.run_id }}")
+          OPEN=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN" ]; then gh issue comment "$OPEN" -R "$REPO" --body "$BODY"; else gh issue create -R "$REPO" --title "$TITLE" --body "$BODY" --assignee argentinomics2025; fi
       - name: Avisar si Agricultura publicó un informe de márgenes nuevo
         env:
           GH_TOKEN: ${{ github.token }}
