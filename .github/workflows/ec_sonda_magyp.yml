@@ -1,0 +1,29 @@
+name: EC sonda de MAGyP (solo lectura, temporal)
+on:
+  pull_request:
+    paths: ['.github/workflows/ec_sonda_magyp.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probar las direcciones de MAGyP
+        run: |
+          probe() {
+            echo "== $1"
+            code=$(curl -sS -L -m 30 -A "EconomiaCriolla-sonda/1.0" -o /tmp/r.out -w "%{http_code} %{size_download}B %{url_effective}" "$1" 2>&1) || true
+            echo "$code"
+            head -c 300 /tmp/r.out 2>/dev/null | tr -d '\r' | tr '\n' ' ' | head -c 300
+            echo
+          }
+          probe "https://www.magyp.gob.ar/"
+          probe "https://www.magyp.gob.ar/sitio/areas/ss_mercados_agropecuarios/ws/ssma/precios_fob.php"
+          probe "https://monitorsiogranos.magyp.gob.ar/ws/ssma/precios_fob.php"
+          probe "https://www.magyp.gob.ar/sitio/areas/analisis_economico/margenes/"
+          probe "https://www.magyp.gob.ar/mercadosagropecuarios/precios.php"
+          probe "https://dinem.magyp.gob.ar/"
+          probe "https://www.argentina.gob.ar/agricultura/datos-abiertos-2"
+          probe "https://www.datos.gob.ar/es/dataset/sspm-precios-fob-oficiales"
